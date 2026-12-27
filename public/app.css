@@ -84,3 +84,7 @@ label.coche{font-size:inherit;font-weight:400;align-items:flex-start;cursor:poin
 .rap .it b{font-size:16px}.rap s{font-size:16px}
 .secours{display:grid;gap:6px;text-align:center}.secours span{color:var(--mut)}.secours b{font-size:clamp(17px,5.4vw,24px);letter-spacing:.04em;white-space:nowrap;user-select:all}.secours span+b+span{margin-top:8px}
 .secours #le-code{font-family:'Work Sans',system-ui,sans-serif;font-weight:600;font-variant-numeric:lining-nums tabular-nums}
+/* Code-barres, impression */
+.rs{display:flex;gap:8px;align-items:stretch}.rs input{flex:1;min-width:0}.rs button{flex:none;min-width:52px}.rs button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;display:block;margin:auto}
+.cam{position:relative;border-radius:12px;overflow:hidden;background:#0b1235;aspect-ratio:4/3}.cam video{width:100%;height:100%;object-fit:cover;display:block}.cam::after{content:"";position:absolute;inset:28% 10%;border:3px solid #fd4b01;border-radius:10px}
+#papier{display:none}@media print{html{zoom:1!important}html,body{background:#fff!important;margin:0!important;padding:0!important}body>*{display:none!important}body>#papier{display:block!important}#papier img{display:block;margin:0}}

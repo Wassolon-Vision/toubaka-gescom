@@ -204,10 +204,11 @@ const R = {
       if (ops.length) lot.push(ins('', 'ON CONFLICT(path) DO NOTHING', ops));
       if (lot.length) await env.DB.batch(lot);
     }
+    // Une ancienne version de l'application (sans v) ne connaît pas les employés.
     const depuis = Math.max(0, Number(b.depuis) || 0), col = u.role === 'patron' ? 'data' : 'pub';
     const [mx, rs] = await env.DB.batch([
       env.DB.prepare('SELECT COALESCE(MAX(n),0) m FROM objets'),
-      env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz' ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
+      env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz'${b.v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.
     return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,

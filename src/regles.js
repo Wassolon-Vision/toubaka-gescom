@@ -6,10 +6,11 @@ const idOk = v => typeof v === 'string' && ID.test(v);
 const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
 export class Refus extends Error {}
 
-const DROITS = ['cre', 'prix', 'enc', 'av'], FONCTIONS = ['mm', 'av', 'aff'];
+const DROITS = ['cre', 'prix', 'enc', 'av'], FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DOCS = {
   produits: d => {
     const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
+    const cb = txt(d.cb, 60).trim(); if (cb) o.cb = cb; // code-barres
     exige(o.nom && o.pa >= 0 && o.pv > 0 && o.al >= 0, 'Produit incomplet');
     return o;
   },
@@ -22,6 +23,14 @@ const DOCS = {
   fourn: d => {
     const o = { nom: txt(d.nom, 60).trim(), tel: txt(d.tel, 30), adr: txt(d.adr, 120) };
     exige(o.nom, 'Fournisseur incomplet');
+    return o;
+  },
+  // Employé. hs = salaire mensuel à partir de chaque mois ; fin = dernier mois travaillé.
+  emp: d => {
+    const o = { nom: txt(d.nom, 60).trim(), tel: txt(d.tel, 30), poste: txt(d.poste, 60), hs: {} }, l = Object.entries(d.hs || {});
+    exige(o.nom && l.length && l.length <= 200 && l.every(([m, v]) => MOIS.test(m) && nb(v) >= 0), 'Employé incomplet');
+    for (const [m, v] of l) o.hs[m] = nb(v);
+    if (d.fin) { exige(MOIS.test(d.fin), 'Mois incorrect'); o.fin = d.fin; }
     return o;
   },
   reglages: d => {
@@ -82,7 +91,14 @@ const OPS = {
     const o = { cat: txt(d.cat, 40) || 'Autre', mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) };
     exige(o.mt > 0, 'Montant incorrect');
     if (d.i) { exige(idOk(d.i), 'Client incorrect'); o.i = d.i; } // commission payée à un parrain
+    if (d.em) { salaire(d, o); o.sp = d.sp === 'av' ? 'av' : 'sal'; } // salaire ou avance sur salaire
     return o;
+  },
+  // Prime (mt > 0) ou retenue (mt < 0) sur un salaire : change ce qui est dû, pas la caisse.
+  s: d => {
+    const o = { mt: nb(d.mt), note: txt(d.note) };
+    exige(!Number.isNaN(o.mt) && o.mt !== 0, 'Montant incorrect');
+    return salaire(d, o);
   },
   c: d => {
     const o = { ty: d.ty, mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) };
@@ -91,6 +107,11 @@ const OPS = {
   },
   a: d => { exige(idOk(d.ref), 'Annulation incorrecte'); return { ref: d.ref }; },
 };
+function salaire(d, o) {
+  exige(idOk(d.em) && MOIS.test(d.mo), 'Salaire incorrect');
+  o.em = d.em; o.mo = d.mo;
+  return o;
+}
 function tiers(d, o) {
   exige((d.w === 'k' || d.w === 'f') && idOk(d.i) && !Number.isNaN(o.mt) && o.mt !== 0, 'Opération incorrecte');
   return { w: d.w, i: d.i, ...o };
@@ -129,7 +150,7 @@ export function preparer(path, d, user, { ancien, couts = {}, prix = {}, reglage
     if (ancien?.arch) o.arch = true;
   }
   let pub = o;
-  if (c === 'fourn') pub = null;
+  if (c === 'fourn' || c === 'emp') pub = null;
   if (c === 'produits') { pub = { ...o }; delete pub.pa; }
   return { data: o, pub };
 }

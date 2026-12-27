@@ -136,3 +136,18 @@ test('code de secours : une fois, réservé au patron, déconnecte tout', async 
   assert.equal((await rec('awa', w)).s, 403);
   for (let i = 0; i < 8; i++) await rec('zed', 'x'); assert.equal((await rec('zed', 'x')).s, 429);
 });
+test('employés, salaires et codes-barres : réservés au patron, sauf le code', async () => {
+  const c = await req('connexion', { login: 'patron', cle: cle('2') }), raz = 0;
+  const vid2 = (await req('sync', { v: 2, depuis: 0, raz }, c.ck)).j, z = vid2.vider ?? raz;
+  const envoi = { 'emp/e1': { nom: 'Mamadou', hs: { '2026-12': 900000 } }, 'emp/e2': { nom: 'X', hs: {} }, 'emp/e3': { nom: 'X', hs: { '2026-13': 5 } }, 'produits/cb1': { nom: 'Radio', pa: 777, pv: 900, cb: ' 6001234567892 ' },
+    'ops/s1': { k: 's', t, em: 'e1', mo: '2026-12', mt: -5000, note: 'Absence' }, 'ops/s2': { k: 'd', t, cat: 'Salaire', mt: 100000, em: 'e1', mo: '2026-12', sp: 'av' }, 'ops/s3': { k: 's', t, em: 'e1', mo: 'zz', mt: 5 }, 'ops/s4': { k: 's', t, em: 'e1', mo: '2026-12', mt: 0 } };
+  const r = await req('sync', { v: 2, depuis: 0, raz: z, envoi }, c.ck);
+  assert.deepEqual(Object.keys(r.j.refus).sort(), ['emp/e2', 'emp/e3', 'ops/s3', 'ops/s4']);
+  assert.deepEqual(r.j.objets['emp/e1'], { nom: 'Mamadou', tel: '', poste: '', hs: { '2026-12': 900000 } });
+  assert.equal(r.j.objets['ops/s2'].em, 'e1'); assert.equal(r.j.objets['produits/cb1'].cb, '6001234567892');
+  assert.ok(!(await req('sync', { depuis: 0, raz: z }, c.ck)).j.objets['emp/e1'], 'ancienne version : pas d’employés');
+  await req('equipe', { action: 'ajouter', nom: 'Sira', login: 'sira', cle: cle('5') }, c.ck);
+  const S = (await req('connexion', { login: 'sira', cle: cle('5') })).ck, v = await req('sync', { v: 2, depuis: 0, raz: z, envoi: { 'emp/e9': { nom: 'Y', hs: { '2026-12': 1 } }, 'ops/s9': { k: 's', t, em: 'e1', mo: '2026-12', mt: 5 } } }, S);
+  assert.equal(Object.keys(v.j.refus).length, 2); assert.equal(v.j.objets['produits/cb1'].cb, '6001234567892');
+  assert.ok(!/Mamadou|900000|100000|777|Absence/.test(JSON.stringify(v.j.objets)));
+});
