@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "toubaka-gescom",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "build": { "command": "node scripts/build.mjs", "watch_dir": "public" },
+  "assets": { "directory": "dist", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "toubaka-gescom", "database_id": "6d6f954a-ed78-4319-9154-8679648345de", "migrations_dir": "migrations" }
+  ],
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+}

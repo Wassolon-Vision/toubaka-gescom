@@ -1,0 +1,105 @@
+// Nettoyage et droits : décide ce qu'un compte peut écrire, et ce qu'un vendeur peut lire.
+const txt = (v, max = 120) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' ? String(v) : '');
+const nb = v => { const n = Number(v); return Number.isFinite(n) && Math.abs(n) < 1e13 ? n : NaN; };
+const ID = /^[A-Za-z0-9_-]{1,40}$/;
+const idOk = v => typeof v === 'string' && ID.test(v);
+const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
+export class Refus extends Error {}
+
+const DOCS = {
+  produits: d => {
+    const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
+    exige(o.nom && o.pa >= 0 && o.pv > 0 && o.al >= 0, 'Produit incomplet');
+    return o;
+  },
+  clients: d => {
+    const o = { nom: txt(d.nom, 60).trim(), tel: txt(d.tel, 30), adr: txt(d.adr, 120), pl: nb(d.pl ?? 0) };
+    exige(o.nom && o.pl >= 0, 'Client incomplet');
+    return o;
+  },
+  fourn: d => {
+    const o = { nom: txt(d.nom, 60).trim(), tel: txt(d.tel, 30), adr: txt(d.adr, 120) };
+    exige(o.nom, 'Fournisseur incomplet');
+    return o;
+  },
+  reglages: d => ({ nom: txt(d.nom, 80), tel: txt(d.tel, 60), adr: txt(d.adr, 120) }),
+};
+const compte = v => (v === 'mm' ? 'mm' : 'esp');
+const OPS = {
+  v: d => {
+    exige(Array.isArray(d.l) && d.l.length && d.l.length <= 200, 'Vente sans article');
+    const l = d.l.map(x => {
+      const y = { p: x.p, nm: txt(x.nm, 80), q: nb(x.q), pv: nb(x.pv), pa: nb(x.pa ?? 0) };
+      exige(idOk(y.p) && y.q > 0 && y.pv >= 0 && y.pa >= 0, 'Ligne de vente incorrecte');
+      return y;
+    });
+    const o = { n: txt(d.n, 40), m: ['esp', 'mm', 'cre'].includes(d.m) ? d.m : 'autre', c: txt(d.c, 60), tel: txt(d.tel, 30), l };
+    if (d.i) { exige(idOk(d.i), 'Client incorrect'); o.i = d.i; }
+    if (o.m === 'cre') {
+      o.av = nb(d.av ?? 0); o.am = compte(d.am);
+      const total = Math.round(l.reduce((a, x) => a + x.q * x.pv, 0));
+      exige(o.i && o.av >= 0 && o.av <= total, 'Vente à crédit incorrecte');
+      if (/^\d{4}-\d\d-\d\d$/.test(d.ech)) o.ech = d.ech;
+    }
+    return o;
+  },
+  m: d => {
+    const o = { p: d.p, ty: d.ty, q: nb(d.q), note: txt(d.note) };
+    exige(idOk(d.p) && ['init', 'appro', 'perte', 'inv'].includes(d.ty) && !Number.isNaN(o.q), 'Mouvement incorrect');
+    if (d.pa !== undefined) { o.pa = nb(d.pa); exige(o.pa >= 0, 'Prix incorrect'); }
+    if (d.ty === 'appro') {
+      o.pay = ['esp', 'mm', 'cre', 'hors'].includes(d.pay) ? d.pay : 'hors'; o.av = nb(d.av ?? 0);
+      exige(o.q > 0 && o.av >= 0, 'Approvisionnement incorrect');
+      if (d.i) { exige(idOk(d.i), 'Fournisseur incorrect'); o.i = d.i; }
+    }
+    return o;
+  },
+  r: d => tiers(d, { mt: nb(d.mt), cp: compte(d.cp) }),
+  o: d => tiers(d, { mt: nb(d.mt), note: txt(d.note) }),
+  d: d => { const o = { cat: txt(d.cat, 40) || 'Autre', mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) }; exige(o.mt > 0, 'Montant incorrect'); return o; },
+  c: d => {
+    const o = { ty: d.ty, mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) };
+    exige(['apport', 'retrait', 'ecart', 'transf'].includes(d.ty) && !Number.isNaN(o.mt), 'Mouvement de caisse incorrect');
+    return o;
+  },
+  a: d => { exige(idOk(d.ref), 'Annulation incorrecte'); return { ref: d.ref }; },
+};
+function tiers(d, o) {
+  exige((d.w === 'k' || d.w === 'f') && idOk(d.i) && !Number.isNaN(o.mt) && o.mt !== 0, 'Opération incorrecte');
+  return { w: d.w, i: d.i, ...o };
+}
+
+// Renvoie { data, pub }. "ancien" = document déjà en base, "couts" = prix d'achat connus du serveur.
+export function preparer(path, d, user, { ancien, couts = {}, maintenant = Date.now() } = {}) {
+  const [c, id, reste] = String(path).split('/');
+  exige(idOk(id) && reste === undefined && d && typeof d === 'object', 'Enregistrement incorrect');
+  const patron = user.role === 'patron';
+  if (c === 'ops') {
+    exige(Object.hasOwn(OPS, d.k), 'Opération inconnue');
+    if (!patron) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0), 'Réservé au patron');
+    const t = nb(d.t);
+    exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
+    const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
+    if (!patron && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
+    return { data: o, pub: vueVendeur(o) };
+  }
+  exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
+  if (!patron) exige(c === 'clients', 'Réservé au patron');
+  const o = DOCS[c](d);
+  if (d.arch === true) o.arch = true;
+  if (!patron) { // un vendeur ne touche ni au plafond de crédit ni à l'archivage
+    o.pl = ancien?.pl || 0; delete o.arch;
+    if (ancien?.arch) o.arch = true;
+  }
+  let pub = o;
+  if (c === 'fourn') pub = null;
+  if (c === 'produits') { pub = { ...o }; delete pub.pa; }
+  return { data: o, pub };
+}
+function vueVendeur(o) {
+  if (o.k === 'v') return { ...o, l: o.l.map(({ pa, ...l }) => l) };
+  if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q };
+  if (o.k === 'a') return o;
+  if ((o.k === 'r' || o.k === 'o') && o.w === 'k') return o;
+  return null;
+}

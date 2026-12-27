@@ -1,0 +1,21 @@
+{
+  "name": "toubaka-gescom",
+  "version": "1.0.0",
+  "description": "TOUBAKA GESCOM : gestion de commerce",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test test/api.test.mjs",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  },
+  "private": true,
+  "type": "module"
+}

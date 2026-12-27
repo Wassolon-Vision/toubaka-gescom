@@ -1,0 +1,177 @@
+import { preparer, Refus } from './regles.js';
+
+const JOUR = 864e5, DUREE = 30 * JOUR, PAGE = 500, LOT = 150;
+const enc = new TextEncoder();
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const alea = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+async function egal(a, b) { // comparaison à temps constant
+  const [x, y] = await Promise.all([a, b].map(s => crypto.subtle.digest('SHA-256', enc.encode(String(s)))));
+  return crypto.subtle.timingSafeEqual(x, y);
+}
+const json = (o, status = 200, h = {}) => new Response(typeof o === 'string' ? o : JSON.stringify(o),
+  { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
+class Erreur extends Error { constructor(status, m) { super(m); this.status = status; } }
+const LOGIN = /^[a-z0-9._-]{3,30}$/, CLE = /^[0-9a-f]{64}$/;
+const cookie = (v, age) => `gescom=${v}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role });
+
+async function session(req, env) {
+  const j = /(?:^|;\s*)gescom=([0-9a-f]{64})/.exec(req.headers.get('cookie') || '')?.[1];
+  if (!j) throw new Erreur(401, 'Connectez-vous.');
+  const jeton = await sha(j);
+  const u = await env.DB.prepare('SELECT u.id,u.nom,u.login,u.role,s.fin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.jeton=? AND s.fin>? AND u.actif=1').bind(jeton, Date.now()).first();
+  if (!u) throw new Erreur(401, 'Connectez-vous.');
+  if (u.fin < Date.now() + DUREE - 7 * JOUR) { // prolonge la session d'un appareil utilisé
+    await env.DB.prepare('UPDATE sessions SET fin=? WHERE jeton=?').bind(Date.now() + DUREE, jeton).run();
+    u.cookie = cookie(j, DUREE / 1000);
+  }
+  return { ...u, jeton };
+}
+async function ouvrir(env, u) {
+  const j = alea(32);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE fin<?').bind(Date.now()),
+    env.DB.prepare('INSERT INTO sessions(jeton,user_id,fin) VALUES(?,?,?)').bind(await sha(j), u.id, Date.now() + DUREE)]);
+  return json({ moi: moi(u) }, 200, { 'set-cookie': cookie(j, DUREE / 1000) });
+}
+// 8 essais ratés bloquent 15 minutes
+async function frein(env, cle) {
+  const e = await env.DB.prepare('SELECT n FROM essais WHERE cle=? AND fin>?').bind(cle, Date.now()).first();
+  if (e?.n >= 8) throw new Erreur(429, 'Trop d’essais. Réessayez dans 15 minutes.');
+}
+const rate = (env, cle) => env.DB.batch([
+  env.DB.prepare('DELETE FROM essais WHERE fin<=?').bind(Date.now()),
+  env.DB.prepare('INSERT INTO essais(cle,n,fin) VALUES(?,1,?) ON CONFLICT(cle) DO UPDATE SET n=n+1, fin=excluded.fin').bind(cle, Date.now() + 9e5)]);
+async function secret(cle) {
+  if (!CLE.test(cle || '')) throw new Erreur(400, 'Mot de passe incorrect.');
+  const sel = alea(16);
+  return { sel, hash: await sha(sel + cle) };
+}
+function identite(b) {
+  const login = String(b.login || '').trim().toLowerCase(), nom = String(b.nom || '').trim().slice(0, 60);
+  if (!LOGIN.test(login)) throw new Erreur(400, 'Identifiant : 3 à 30 lettres sans accent ou chiffres, sans espace.');
+  if (!nom) throw new Erreur(400, 'Entrez le nom.');
+  return { login, nom };
+}
+
+const R = {
+  async 'GET /api/etat'(req, env) {
+    return json({ installe: !!(await env.DB.prepare('SELECT 1 x FROM users LIMIT 1').first()) });
+  },
+  async 'POST /api/installer'(req, env, b, ip) {
+    const cle = 'installer|' + ip;
+    await frein(env, cle);
+    if (!env.CODE_INSTALLATION || !(await egal(b.code || '', env.CODE_INSTALLATION))) { await rate(env, cle); throw new Erreur(403, 'Code d’installation incorrect.'); }
+    const { login, nom } = identite(b), s = await secret(b.cle);
+    const u = await env.DB.prepare("INSERT INTO users(login,nom,role,sel,hash,cree) SELECT ?,?,'patron',?,?,? WHERE NOT EXISTS(SELECT 1 FROM users) RETURNING *").bind(login, nom, s.sel, s.hash, Date.now()).first();
+    if (!u) throw new Erreur(409, 'L’application est déjà installée. Connectez-vous.');
+    return ouvrir(env, u);
+  },
+  async 'POST /api/connexion'(req, env, b, ip) {
+    const login = String(b.login || '').trim().toLowerCase().slice(0, 30), cle = login + '|' + ip;
+    await frein(env, cle);
+    const u = await env.DB.prepare('SELECT * FROM users WHERE login=?').bind(login).first();
+    const ok = await egal(await sha((u?.sel || '') + b.cle), u?.hash || 'x');
+    if (!u || !ok || !u.actif) { await rate(env, cle); throw new Erreur(403, 'Identifiant ou mot de passe incorrect.'); }
+    await env.DB.prepare('DELETE FROM essais WHERE cle=?').bind(cle).run();
+    return ouvrir(env, u);
+  },
+  async 'POST /api/deconnexion'(req, env) {
+    const u = await session(req, env);
+    await env.DB.prepare('DELETE FROM sessions WHERE jeton=?').bind(u.jeton).run();
+    return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
+  },
+  async 'POST /api/motdepasse'(req, env, b) {
+    const u = await session(req, env), f = 'mdp|' + u.id;
+    await frein(env, f);
+    const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
+    if (!(await egal(await sha(x.sel + b.ancien), x.hash))) { await rate(env, f); throw new Erreur(403, 'Ancien mot de passe incorrect.'); }
+    const s = await secret(b.cle);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, u.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND jeton<>?').bind(u.id, u.jeton)]);
+    return json({ ok: true });
+  },
+  async 'GET /api/equipe'(req, env) {
+    await patron(req, env);
+    return json({ equipe: (await env.DB.prepare('SELECT id,nom,login,role,actif FROM users ORDER BY id').all()).results });
+  },
+  async 'POST /api/equipe'(req, env, b) {
+    const p = await patron(req, env);
+    if (b.action === 'ajouter') {
+      const { login, nom } = identite(b), s = await secret(b.cle), role = b.role === 'patron' ? 'patron' : 'vendeur';
+      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,sel,hash,cree) VALUES(?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, s.sel, s.hash, Date.now()).run();
+      if (!r.meta.changes) throw new Erreur(409, 'Cet identifiant existe déjà.');
+    } else {
+      const id = Number(b.id);
+      if (id === p.id) throw new Erreur(400, 'Modifiez votre propre compte dans « Mon compte ».');
+      const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id);
+      if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme]); }
+      else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme]);
+      else throw new Erreur(400, 'Action inconnue.');
+    }
+    return R['GET /api/equipe'](req, env);
+  },
+  // Envoie les changements de l'appareil, puis renvoie ce qu'il ne connaît pas encore.
+  async 'POST /api/sync'(req, env, b) {
+    const u = await session(req, env), refus = {}, envoi = Object.entries(b.envoi || {});
+    if (envoi.length > LOT) throw new Erreur(413, 'Trop de données en une fois.');
+    if (envoi.length) {
+      let anciens = {}, couts = {};
+      if (u.role !== 'patron') { // le vendeur n'envoie pas les prix d'achat : le serveur les ajoute
+        const lire = new Set();
+        for (const [p, d] of envoi) { if (p.startsWith('clients/')) lire.add(p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
+        const { results } = await env.DB.prepare('SELECT path,data FROM objets WHERE path IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...lire])).all();
+        for (const r of results) { const d = JSON.parse(r.data); if (r.path.startsWith('clients/')) anciens[r.path] = d; else couts[r.path.slice(9)] = d.pa; }
+      }
+      const docs = [], ops = [];
+      for (const [path, d] of envoi) try {
+        const { data, pub } = preparer(path, d, u, { ancien: anciens[path], couts });
+        (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
+      } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
+      // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
+      const ins = (mot, fin, l) => env.DB.prepare(`INSERT ${mot} INTO objets(path,data,pub,par,recu) SELECT value->>'path',value->>'data',value->>'pub',?,? FROM json_each(?) WHERE true ${fin}`).bind(u.id, Date.now(), JSON.stringify(l));
+      const lot = [];
+      if (docs.length) lot.push(ins('OR REPLACE', '', docs));
+      if (ops.length) lot.push(ins('', 'ON CONFLICT(path) DO NOTHING', ops));
+      if (lot.length) await env.DB.batch(lot);
+    }
+    const depuis = Math.max(0, Number(b.depuis) || 0), col = u.role === 'patron' ? 'data' : 'pub';
+    const [mx, rs] = await env.DB.batch([
+      env.DB.prepare('SELECT COALESCE(MAX(n),0) m FROM objets'),
+      env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
+    const l = rs.results, encore = l.length === PAGE;
+    // Texte assemblé sans relire le JSON : économise le temps de calcul.
+    return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,
+      200, u.cookie ? { 'set-cookie': u.cookie } : {});
+  },
+};
+async function patron(req, env) {
+  const u = await session(req, env);
+  if (u.role !== 'patron') throw new Erreur(403, 'Réservé au patron.');
+  return u;
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url), f = Object.hasOwn(R, req.method + ' ' + url.pathname) && R[req.method + ' ' + url.pathname];
+    if (!f) return json({ erreur: 'Adresse inconnue.' }, 404);
+    try {
+      let b = {};
+      if (req.method === 'POST') {
+        const o = req.headers.get('origin');
+        if (o && o !== url.origin) throw new Erreur(403, 'Origine refusée.');
+        if (!(req.headers.get('content-type') || '').startsWith('application/json')) throw new Erreur(415, 'Format incorrect.');
+        if (Number(req.headers.get('content-length') || 0) > 1e6) throw new Erreur(413, 'Trop de données en une fois.');
+        try { b = JSON.parse(await req.text()); } catch { throw new Erreur(400, 'Format incorrect.'); }
+        if (!b || typeof b !== 'object') throw new Erreur(400, 'Format incorrect.');
+      }
+      return await f(req, env, b, req.headers.get('cf-connecting-ip') || 'local');
+    } catch (e) {
+      if (e instanceof Erreur) return json({ erreur: e.message }, e.status);
+      console.error(JSON.stringify({ route: url.pathname, erreur: String(e?.message || e) }));
+      return json({ erreur: 'Erreur du serveur. Réessayez.' }, 500);
+    }
+  },
+};
