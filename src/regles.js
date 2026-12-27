@@ -14,6 +14,7 @@ const DOCS = {
   },
   clients: d => {
     const o = { nom: txt(d.nom, 60).trim(), tel: txt(d.tel, 30), adr: txt(d.adr, 120), pl: nb(d.pl ?? 0) };
+    if (d.par) { exige(idOk(d.par), 'Parrain incorrect'); o.par = d.par; }
     exige(o.nom && o.pl >= 0, 'Client incomplet');
     return o;
   },
@@ -22,7 +23,11 @@ const DOCS = {
     exige(o.nom, 'Fournisseur incomplet');
     return o;
   },
-  reglages: d => ({ nom: txt(d.nom, 80), tel: txt(d.tel, 60), adr: txt(d.adr, 120) }),
+  reglages: d => {
+    const o = { nom: txt(d.nom, 80), tel: txt(d.tel, 60), adr: txt(d.adr, 120), taux: nb(d.taux ?? 0) };
+    exige(o.taux >= 0 && o.taux <= 100, 'Pourcentage incorrect');
+    return o;
+  },
 };
 const compte = v => (v === 'mm' ? 'mm' : 'esp');
 const OPS = {
@@ -35,6 +40,10 @@ const OPS = {
     });
     const o = { n: txt(d.n, 40), m: ['esp', 'mm', 'cre'].includes(d.m) ? d.m : 'autre', c: txt(d.c, 60), tel: txt(d.tel, 30), l };
     if (d.i) { exige(idOk(d.i), 'Client incorrect'); o.i = d.i; }
+    if (o.i && d.af) { // affiliation : parrain et pourcentage au moment de la vente
+      o.af = d.af; o.tx = nb(d.tx ?? 0);
+      exige(idOk(o.af) && o.af !== o.i && o.tx >= 0 && o.tx <= 100, 'Affiliation incorrecte');
+    }
     if (o.m === 'cre') {
       o.av = nb(d.av ?? 0); o.am = compte(d.am);
       const total = Math.round(l.reduce((a, x) => a + x.q * x.pv, 0));
@@ -56,7 +65,19 @@ const OPS = {
   },
   r: d => tiers(d, { mt: nb(d.mt), cp: compte(d.cp) }),
   o: d => tiers(d, { mt: nb(d.mt), note: txt(d.note) }),
-  d: d => { const o = { cat: txt(d.cat, 40) || 'Autre', mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) }; exige(o.mt > 0, 'Montant incorrect'); return o; },
+  // Avance (av) ou reliquat (rq) : mt > 0 mis de côté, mt < 0 rendu, ou déduit de la dette si us.
+  e: d => {
+    const o = tiers(d, { ty: d.ty, mt: nb(d.mt), cp: d.cp === 'hors' ? 'hors' : compte(d.cp), note: txt(d.note) });
+    exige(['av', 'rq'].includes(d.ty), 'Avance ou reliquat incorrect');
+    if (d.us) { exige(o.mt < 0, 'Avance ou reliquat incorrect'); o.us = true; }
+    return o;
+  },
+  d: d => {
+    const o = { cat: txt(d.cat, 40) || 'Autre', mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) };
+    exige(o.mt > 0, 'Montant incorrect');
+    if (d.i) { exige(idOk(d.i), 'Client incorrect'); o.i = d.i; } // commission payée à un parrain
+    return o;
+  },
   c: d => {
     const o = { ty: d.ty, mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) };
     exige(['apport', 'retrait', 'ecart', 'transf'].includes(d.ty) && !Number.isNaN(o.mt), 'Mouvement de caisse incorrect');
@@ -76,7 +97,8 @@ export function preparer(path, d, user, { ancien, couts = {}, maintenant = Date.
   const patron = user.role === 'patron';
   if (c === 'ops') {
     exige(Object.hasOwn(OPS, d.k), 'Opération inconnue');
-    if (!patron) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0), 'Réservé au patron');
+    if (!patron) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
+      || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au patron');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
@@ -87,8 +109,9 @@ export function preparer(path, d, user, { ancien, couts = {}, maintenant = Date.
   if (!patron) exige(c === 'clients', 'Réservé au patron');
   const o = DOCS[c](d);
   if (d.arch === true) o.arch = true;
-  if (!patron) { // un vendeur ne touche ni au plafond de crédit ni à l'archivage
-    o.pl = ancien?.pl || 0; delete o.arch;
+  if (!patron) { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
+    o.pl = ancien?.pl || 0; delete o.arch; delete o.par;
+    if (ancien?.par) o.par = ancien.par;
     if (ancien?.arch) o.arch = true;
   }
   let pub = o;
@@ -100,6 +123,6 @@ function vueVendeur(o) {
   if (o.k === 'v') return { ...o, l: o.l.map(({ pa, ...l }) => l) };
   if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q };
   if (o.k === 'a') return o;
-  if ((o.k === 'r' || o.k === 'o') && o.w === 'k') return o;
+  if ((o.k === 'r' || o.k === 'o' || o.k === 'e') && o.w === 'k') return o;
   return null;
 }

@@ -64,6 +64,17 @@ test('grande quantité : pages successives complètes', async () => {
   assert.equal(tot, 1200 + 7);
   assert.deepEqual((await req('sync', { depuis: n }, P)).j.objets, {});
 });
+test('avances, reliquats et affiliation : droits et contrôles', async () => {
+  const a = { k: 'e', t, w: 'k', i: 'k1', ty: 'av', mt: 50000, cp: 'esp' };
+  assert.deepEqual((await req('sync', { depuis: 1e9, envoi: { 'reglages/boutique': { nom: 'B', taux: 5 }, 'clients/k2': { nom: 'Parrain' }, 'clients/k1': { nom: 'Client', par: 'k2' }, 'ops/e0': { ...a, w: 'f', i: 'f1' }, 'ops/dc': { k: 'd', t, cat: 'Commission', mt: 10, i: 'k2' } } }, P)).j.refus, {});
+  const r = await req('sync', { depuis: 0, envoi: { 'ops/e1': a, 'ops/e2': { ...a, mt: -20000, us: true }, 'ops/e3': { ...a, mt: -5 }, 'ops/e4': { ...a, w: 'f' }, 'ops/e5': { ...a, cp: 'hors' }, 'ops/e6': { ...a, ty: 'zz' }, 'ops/e7': { ...a, us: true },
+    'clients/k1': { nom: 'Client', par: 'k9' }, 'ops/v7': { k: 'v', t, n: 'R7', m: 'esp', i: 'k1', c: 'Client', af: 'k2', tx: 5, l: [{ p: 'p1', nm: 'V', q: 1, pv: 100 }] }, 'ops/v8': { k: 'v', t, m: 'esp', i: 'k1', af: 'k1', tx: 5, l: [{ p: 'p1', q: 1, pv: 100 }] } } }, V);
+  assert.deepEqual(Object.keys(r.j.refus).sort(), ['ops/e3', 'ops/e4', 'ops/e5', 'ops/e6', 'ops/e7', 'ops/v8']);
+  assert.ok(!r.j.objets['ops/e0'] && !r.j.objets['ops/dc']);
+  let o = {}, n = 0, x; do { x = (await req('sync', { depuis: n }, P)).j; n = x.n; Object.assign(o, x.objets); } while (x.encore);
+  assert.equal(o['clients/k1'].par, 'k2'); assert.equal(o['ops/v7'].af, 'k2'); assert.equal(o['ops/e2'].us, true); assert.equal(o['ops/dc'].i, 'k2');
+  assert.ok((await req('sync', { depuis: 1e9, envoi: { 'reglages/boutique': { nom: 'B', taux: 150 } } }, P)).j.refus['reglages/boutique']);
+});
 test('compte bloqué, puis essais limités', async () => {
   await req('equipe', { action: 'actif', id: vid, actif: false }, P);
   assert.equal((await req('sync', { depuis: 0 }, V)).s, 401);
