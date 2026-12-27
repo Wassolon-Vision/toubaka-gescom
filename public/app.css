@@ -82,3 +82,5 @@ label.coche{font-size:inherit;font-weight:400;align-items:flex-start;cursor:poin
 /* Aide */
 .aide .row{padding:0 16px 16px;gap:10px}.aide ol.libre{list-style:none;padding-left:18px}.aid{margin-top:6px}.ph.fait{background:var(--blue);color:#fff}
 .rap .it b{font-size:16px}.rap s{font-size:16px}
+.secours{display:grid;gap:6px;text-align:center}.secours span{color:var(--mut)}.secours b{font-size:clamp(17px,5.4vw,24px);letter-spacing:.04em;white-space:nowrap;user-select:all}.secours span+b+span{margin-top:8px}
+.secours #le-code{font-family:'Work Sans',system-ui,sans-serif;font-weight:600;font-variant-numeric:lining-nums tabular-nums}

@@ -14,13 +14,14 @@ const json = (o, status = 200, h = {}) => new Response(typeof o === 'string' ? o
 class Erreur extends Error { constructor(status, m) { super(m); this.status = status; } }
 const LOGIN = /^[a-z0-9._-]{3,30}$/, CLE = /^[0-9a-f]{64}$/;
 const cookie = (v, age) => `gescom=${v}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
-const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role });
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}) });
+const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
 
 async function session(req, env) {
   const j = /(?:^|;\s*)gescom=([0-9a-f]{64})/.exec(req.headers.get('cookie') || '')?.[1];
   if (!j) throw new Erreur(401, 'Connectez-vous.');
   const jeton = await sha(j);
-  const u = await env.DB.prepare('SELECT u.id,u.nom,u.login,u.role,s.fin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.jeton=? AND s.fin>? AND u.actif=1').bind(jeton, Date.now()).first();
+  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,s.fin,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
   if (!u) throw new Erreur(401, 'Connectez-vous.');
   if (u.fin < Date.now() + DUREE - 7 * JOUR) { // prolonge la session d'un appareil utilisé
     await env.DB.prepare('UPDATE sessions SET fin=? WHERE jeton=?').bind(Date.now() + DUREE, jeton).run();
@@ -28,12 +29,12 @@ async function session(req, env) {
   }
   return { ...u, jeton };
 }
-async function ouvrir(env, u) {
+async function ouvrir(env, u, plus) {
   const j = alea(32);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE fin<?').bind(Date.now()),
     env.DB.prepare('INSERT INTO sessions(jeton,user_id,fin) VALUES(?,?,?)').bind(await sha(j), u.id, Date.now() + DUREE)]);
-  return json({ moi: moi(u) }, 200, { 'set-cookie': cookie(j, DUREE / 1000) });
+  return json({ moi: moi(u), ...plus }, 200, { 'set-cookie': cookie(j, DUREE / 1000) });
 }
 // 8 essais ratés bloquent 15 minutes
 async function frein(env, cle) {
@@ -48,6 +49,14 @@ async function secret(cle) {
   const sel = alea(16);
   return { sel, hash: await sha(sel + cle) };
 }
+// Code de secours : 16 signes sans 0/O ni 1/I/L (79 bits). La base n'en garde que l'empreinte.
+const SIGNES = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function nouveauCode() {
+  let c = '';
+  while (c.length < 16) for (const x of crypto.getRandomValues(new Uint8Array(24))) if (x < 248 && c.length < 16) c += SIGNES[x % 31];
+  return c.match(/.{4}/g).join('-');
+}
+const empreinte = (id, code) => sha('secours:' + id + ':' + String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 function identite(b) {
   const login = String(b.login || '').trim().toLowerCase(), nom = String(b.nom || '').trim().slice(0, 60);
   if (!LOGIN.test(login)) throw new Erreur(400, 'Identifiant : 3 à 30 lettres sans accent ou chiffres, sans espace.');
@@ -71,7 +80,7 @@ const R = {
   async 'POST /api/connexion'(req, env, b, ip) {
     const login = String(b.login || '').trim().toLowerCase().slice(0, 30), cle = login + '|' + ip;
     await frein(env, cle);
-    const u = await env.DB.prepare('SELECT * FROM users WHERE login=?').bind(login).first();
+    const u = await env.DB.prepare(`SELECT *,${SEC} FROM users WHERE login=?`).bind(login).first();
     const ok = await egal(await sha((u?.sel || '') + b.cle), u?.hash || 'x');
     if (!u || !ok || !u.actif) { await rate(env, cle); throw new Erreur(403, 'Identifiant ou mot de passe incorrect.'); }
     await env.DB.prepare('DELETE FROM essais WHERE cle=?').bind(cle).run();
@@ -93,6 +102,33 @@ const R = {
       env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND jeton<>?').bind(u.id, u.jeton)]);
     return json({ ok: true });
   },
+  // Crée ou remplace le code de secours. Il n'est renvoyé qu'une fois.
+  async 'POST /api/secours'(req, env, b) {
+    const u = await patron(req, env), f = 'mdp|' + u.id;
+    await frein(env, f);
+    const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
+    if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
+    const code = nouveauCode();
+    await env.DB.prepare('INSERT OR REPLACE INTO secours(user_id,hash,cree) VALUES(?,?,?)').bind(u.id, await empreinte(u.id, code), Date.now()).run();
+    return json({ code });
+  },
+  // Mot de passe oublié : le code sert une fois, un nouveau le remplace, et tous les appareils sont déconnectés.
+  async 'POST /api/recuperer'(req, env, b, ip) {
+    const login = String(b.login || '').trim().toLowerCase().slice(0, 30), f = 'secours|' + login + '|' + ip;
+    await frein(env, f);
+    const u = await env.DB.prepare("SELECT users.*,s.hash code FROM users JOIN secours s ON s.user_id=users.id WHERE login=? AND actif=1 AND role='patron'").bind(login).first();
+    const donne = await empreinte(u?.id || 0, b.code);
+    if (!(await egal(donne, u?.code || 'x'))) { await rate(env, f); throw new Erreur(403, 'Identifiant ou code de secours incorrect.'); }
+    const s = await secret(b.cle), code = nouveauCode();
+    // Tout ou rien, et seulement si le code n'a pas été utilisé entre-temps
+    const [m] = await env.DB.batch([
+      env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=? AND EXISTS(SELECT 1 FROM secours WHERE user_id=users.id AND hash=?)').bind(s.sel, s.hash, u.id, donne),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM secours WHERE user_id=? AND hash=?)').bind(u.id, u.id, donne),
+      env.DB.prepare('UPDATE secours SET hash=?,cree=? WHERE user_id=? AND hash=?').bind(await empreinte(u.id, code), Date.now(), u.id, donne)]);
+    if (!m.meta.changes) throw new Erreur(403, 'Identifiant ou code de secours incorrect.');
+    await env.DB.prepare("DELETE FROM essais WHERE cle IN (?,?,?)").bind(f, login + '|' + ip, 'mdp|' + u.id).run();
+    return ouvrir(env, { ...u, sec: 1 }, { code });
+  },
   async 'GET /api/equipe'(req, env) {
     await patron(req, env);
     return json({ equipe: (await env.DB.prepare('SELECT id,nom,login,role,actif FROM users ORDER BY id').all()).results });
@@ -106,13 +142,14 @@ const R = {
     } else {
       const id = Number(b.id);
       if (id === p.id) throw new Erreur(400, 'Modifiez votre propre compte dans « Mon compte ».');
-      const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id);
-      if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme]); }
-      else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme]);
+      const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id), oubli = env.DB.prepare('DELETE FROM secours WHERE user_id=?').bind(id);
+      if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme, oubli]); }
+      else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme, oubli]);
       else if (b.action === 'modifier') {
         const nom = String(b.nom || '').trim().slice(0, 60);
         if (!nom) throw new Erreur(400, 'Entrez le nom.');
-        await env.DB.prepare('UPDATE users SET nom=?,role=? WHERE id=?').bind(nom, b.role === 'patron' ? 'patron' : 'vendeur', id).run();
+        const maj = env.DB.prepare('UPDATE users SET nom=?,role=? WHERE id=?').bind(nom, b.role === 'patron' ? 'patron' : 'vendeur', id);
+        await env.DB.batch(b.role === 'patron' ? [maj] : [maj, oubli]);
       } else throw new Erreur(400, 'Action inconnue.');
     }
     return R['GET /api/equipe'](req, env);

@@ -110,3 +110,29 @@ test('compte bloqué, puis essais limités', async () => {
   for (let i = 0; i < 8; i++) await req('connexion', { login: 'patron', cle: cle('f') });
   assert.equal((await req('connexion', { login: 'patron', cle: cle('a') })).s, 429);
 });
+test('code de secours : une fois, réservé au patron, déconnecte tout', async () => {
+  const A = P; assert.equal((await req('sync', { depuis: 0, raz: 0 }, A)).j.moi.sec, false);
+  const s0 = await req('equipe', { action: 'ajouter', nom: 'Awa', login: 'awa', cle: cle('1') }, A); assert.equal(s0.s, 200);
+  const W = (await req('connexion', { login: 'awa', cle: cle('1') })); assert.equal(W.j.moi.sec, undefined);
+  assert.equal((await req('secours', { cle: cle('a') })).s, 401);
+  assert.equal((await req('secours', { cle: cle('1') }, W.ck)).s, 403);
+  assert.equal((await req('secours', { cle: cle('f') }, A)).s, 403);
+  const vieux = (await req('secours', { cle: cle('a') }, A)).j.code, { code } = (await req('secours', { cle: cle('a') }, A)).j;
+  assert.match(code, /^([A-HJKMNP-Z2-9]{4}-){3}[A-HJKMNP-Z2-9]{4}$/);
+  const rec = (login, c, k = '2') => req('recuperer', { login, code: c, cle: cle(k) });
+  for (const [l, c] of [['patron', vieux], ['patron', ''], ['awa', code], ['inconnu', code]]) assert.equal((await rec(l, c)).s, 403);
+  assert.equal((await req('recuperer', { login: 'patron', code, cle: 'court' })).s, 400); // le code reste valable
+  const deux = await Promise.all([rec('Patron', ' ' + code.toLowerCase().replaceAll('-', ' ')), rec('patron', code)]);
+  assert.deepEqual(deux.map(x => x.s).sort(), [200, 403]);
+  const ok = deux.find(x => x.s === 200); assert.equal(ok.j.moi.sec, true); assert.notEqual(ok.j.code, code);
+  assert.equal((await req('equipe', null, A)).s, 401); assert.equal((await req('equipe', null, ok.ck)).s, 200);
+  assert.equal((await req('connexion', { login: 'patron', cle: cle('a') })).s, 403);
+  assert.equal((await req('connexion', { login: 'patron', cle: cle('2') })).s, 200);
+  // un autre patron reprend le compte en main : le code disparaît
+  const id = s0.j.equipe.find(x => x.login === 'awa').id;
+  await req('equipe', { action: 'modifier', id, nom: 'Awa', role: 'patron' }, ok.ck);
+  const w = (await req('secours', { cle: cle('1') }, W.ck)).j.code; assert.ok(w);
+  await req('equipe', { action: 'motdepasse', id, cle: cle('3') }, ok.ck);
+  assert.equal((await rec('awa', w)).s, 403);
+  for (let i = 0; i < 8; i++) await rec('zed', 'x'); assert.equal((await rec('zed', 'x')).s, 429);
+});
