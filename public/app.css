@@ -79,3 +79,6 @@ header.top h1.long{font-size:16px;line-height:1.15;white-space:normal}
 .inter input{appearance:none;flex:none;width:52px;height:30px;padding:0;border:0;border-radius:15px;background:var(--mut);position:relative;transition:background .15s}.inter input::after{content:"";position:absolute;inset:3px auto 3px 3px;width:24px;border-radius:50%;background:#fff;transition:transform .15s}.inter input:checked{background:var(--blue)}.inter input:checked::after{transform:translateX(22px)}
 label.coche{font-size:inherit;font-weight:400;align-items:flex-start;cursor:pointer}
 .inter input{min-height:0;min-width:0}#msg{width:max-content;max-width:min(72vw,420px)}
+/* Aide */
+.aide .row{padding:0 16px 16px;gap:10px}.aide ol.libre{list-style:none;padding-left:18px}.aid{margin-top:6px}.ph.fait{background:var(--blue);color:#fff}
+.rap .it b{font-size:16px}.rap s{font-size:16px}

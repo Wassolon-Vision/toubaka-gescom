@@ -27,7 +27,7 @@ const DOCS = {
   reglages: d => {
     const o = { nom: txt(d.nom, 80), tel: txt(d.tel, 60), adr: txt(d.adr, 120), taux: nb(d.taux ?? 0) };
     exige(o.taux >= 0 && o.taux <= 100, 'Pourcentage incorrect');
-    o.msg = txt(d.msg, 100);
+    o.msg = txt(d.msg, 100); o.sup = txt(d.sup, 30);
     for (const k of ['al', 'pl', 'dj']) if (d[k] !== undefined) { o[k] = nb(d[k]); exige(o[k] >= 0, 'Réglage incorrect'); }
     for (const k of ['cats', 'uns']) if (Array.isArray(d[k])) o[k] = [...new Set(d[k].map(x => txt(x, 40).trim()).filter(Boolean))].slice(0, 40);
     o.non = DROITS.filter(x => d.non?.includes?.(x)); // droits retirés aux vendeurs
