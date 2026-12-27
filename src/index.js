@@ -109,25 +109,55 @@ const R = {
       const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id);
       if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme]); }
       else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme]);
-      else throw new Erreur(400, 'Action inconnue.');
+      else if (b.action === 'modifier') {
+        const nom = String(b.nom || '').trim().slice(0, 60);
+        if (!nom) throw new Erreur(400, 'Entrez le nom.');
+        await env.DB.prepare('UPDATE users SET nom=?,role=? WHERE id=?').bind(nom, b.role === 'patron' ? 'patron' : 'vendeur', id).run();
+      } else throw new Erreur(400, 'Action inconnue.');
     }
     return R['GET /api/equipe'](req, env);
+  },
+  async 'GET /api/appareils'(req, env) {
+    const u = await session(req, env);
+    return json((await env.DB.prepare('SELECT COUNT(*) autres FROM sessions WHERE user_id=? AND jeton<>? AND fin>?').bind(u.id, u.jeton, Date.now()).first()));
+  },
+  async 'POST /api/appareils'(req, env) { // ferme les autres sessions de ce compte
+    const u = await session(req, env);
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND jeton<>?').bind(u.id, u.jeton).run();
+    return json({ autres: 0 });
+  },
+  // Remise à zéro. Les comptes et les réglages restent. "systeme/raz" prévient les autres appareils.
+  async 'POST /api/raz'(req, env, b) {
+    const u = await patron(req, env), f = 'mdp|' + u.id;
+    if (!['ops', 'tout'].includes(b.quoi)) throw new Erreur(400, 'Choisissez ce qu’il faut effacer.');
+    await frein(env, f);
+    const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
+    if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
+    const raz = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(b.quoi === 'ops' ? "DELETE FROM objets WHERE path LIKE 'ops/%'" : "DELETE FROM objets WHERE path<>'reglages/boutique'"),
+      env.DB.prepare("INSERT OR REPLACE INTO objets(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)").bind(String(raz), u.id, raz)]);
+    return json({ raz });
   },
   // Envoie les changements de l'appareil, puis renvoie ce qu'il ne connaît pas encore.
   async 'POST /api/sync'(req, env, b) {
     const u = await session(req, env), refus = {}, envoi = Object.entries(b.envoi || {});
     if (envoi.length > LOT) throw new Erreur(413, 'Trop de données en une fois.');
+    // Un appareil qui n'a pas vu la remise à zéro doit d'abord vider sa copie.
+    const raz = Number((await env.DB.prepare("SELECT data FROM objets WHERE path='systeme/raz'").first())?.data || 0);
+    if (raz && b.raz === undefined) throw new Erreur(409, 'Mettez l’application à jour.');
+    if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi(u) });
     if (envoi.length) {
-      let anciens = {}, couts = {};
+      let anciens = {}, couts = {}, prix = {}, reglages = {};
       if (u.role !== 'patron') { // le vendeur n'envoie pas les prix d'achat : le serveur les ajoute
-        const lire = new Set();
+        const lire = new Set(['reglages/boutique']);
         for (const [p, d] of envoi) { if (p.startsWith('clients/')) lire.add(p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare('SELECT path,data FROM objets WHERE path IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...lire])).all();
-        for (const r of results) { const d = JSON.parse(r.data); if (r.path.startsWith('clients/')) anciens[r.path] = d; else couts[r.path.slice(9)] = d.pa; }
+        for (const r of results) { const d = JSON.parse(r.data); if (r.path.startsWith('clients/')) anciens[r.path] = d; else if (r.path === 'reglages/boutique') reglages = d; else { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d.pv; } }
       }
       const docs = [], ops = [];
       for (const [path, d] of envoi) try {
-        const { data, pub } = preparer(path, d, u, { ancien: anciens[path], couts });
+        const { data, pub } = preparer(path, d, u, { ancien: anciens[path], couts, prix, reglages });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
@@ -140,7 +170,7 @@ const R = {
     const depuis = Math.max(0, Number(b.depuis) || 0), col = u.role === 'patron' ? 'data' : 'pub';
     const [mx, rs] = await env.DB.batch([
       env.DB.prepare('SELECT COALESCE(MAX(n),0) m FROM objets'),
-      env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
+      env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz' ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.
     return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,

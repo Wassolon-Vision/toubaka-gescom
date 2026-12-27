@@ -75,6 +75,34 @@ test('avances, reliquats et affiliation : droits et contrôles', async () => {
   assert.equal(o['clients/k1'].par, 'k2'); assert.equal(o['ops/v7'].af, 'k2'); assert.equal(o['ops/e2'].us, true); assert.equal(o['ops/dc'].i, 'k2');
   assert.ok((await req('sync', { depuis: 1e9, envoi: { 'reglages/boutique': { nom: 'B', taux: 150 } } }, P)).j.refus['reglages/boutique']);
 });
+test('droits des vendeurs appliqués par le serveur', async () => {
+  const rg = { nom: 'B', taux: 5, pl: 700, cats: ['Loyer', 'Loyer', ' '], non: ['cre', 'prix', 'enc', 'av', 'zz'], cache: ['mm', 'zz'] };
+  await req('sync', { depuis: 1e9, envoi: { 'reglages/boutique': rg } }, P);
+  const L = pv => [{ p: 'p1', nm: 'V', q: 1, pv }];
+  const r = await req('sync', { depuis: 0, envoi: { 'ops/w1': { k: 'v', t, m: 'esp', l: L(350000) }, 'ops/w2': { k: 'v', t, m: 'esp', l: L(1000) }, 'ops/w3': { k: 'v', t, m: 'cre', i: 'k1', l: L(350000) },
+    'ops/w4': { k: 'r', t, w: 'k', i: 'k1', mt: 5 }, 'ops/w5': { k: 'e', t, w: 'k', i: 'k1', ty: 'av', mt: 5 }, 'ops/w6': { k: 'e', t, w: 'k', i: 'k1', ty: 'av', mt: -5, us: true }, 'clients/k5': { nom: 'Neuf' } } }, V);
+  assert.deepEqual(Object.keys(r.j.refus).sort(), ['ops/w4', 'ops/w5']);
+  let o = {}, n = 0, x; do { x = (await req('sync', { depuis: n }, P)).j; n = x.n; Object.assign(o, x.objets); } while (x.encore);
+  assert.deepEqual([o['ops/w1'].hd, o['ops/w2'].hd, o['ops/w3'].hd], [undefined, ['prix'], ['cre']]); assert.equal(o['clients/k5'].pl, 700);
+  assert.deepEqual([o['reglages/boutique'].cats, o['reglages/boutique'].non, o['reglages/boutique'].cache], [['Loyer'], ['cre', 'prix', 'enc', 'av'], ['mm']]);
+});
+test('équipe : nom et rôle ; appareils ; remise à zéro', async () => {
+  assert.equal((await req('equipe', { action: 'modifier', id: vid, nom: 'Mariam D.', role: 'vendeur' }, P)).j.equipe.find(u => u.id === vid).nom, 'Mariam D.');
+  assert.equal((await req('equipe', { action: 'modifier', id: 1, nom: 'x', role: 'vendeur' }, P)).s, 400);
+  const P2 = (await req('connexion', { login: 'patron', cle: cle('a') })).ck;
+  assert.equal((await req('appareils', undefined, P)).j.autres, 1); assert.equal((await req('appareils', {}, P)).j.autres, 0);
+  assert.equal((await req('sync', { depuis: 0 }, P2)).s, 401);
+  assert.equal((await req('raz', { quoi: 'tout', cle: cle('c') }, V)).s, 403);
+  assert.equal((await req('raz', { quoi: 'tout', cle: cle('f') }, P)).s, 403);
+  const { raz } = (await req('raz', { quoi: 'ops', cle: cle('a') }, P)).j; assert.ok(raz > 0);
+  assert.equal((await req('sync', { depuis: 0 }, V)).s, 409);
+  const s = await req('sync', { depuis: 5, raz: 0, envoi: { 'ops/fantome': { k: 'd', t, cat: 'x', mt: 1 } } }, P); assert.equal(s.j.vider, raz);
+  let o = (await req('sync', { depuis: 0, raz }, P)).j.objets;
+  assert.ok(o['produits/p1'] && o['reglages/boutique'] && !Object.keys(o).some(k => k.startsWith('ops/') || k.startsWith('systeme')));
+  const r2 = (await req('raz', { quoi: 'tout', cle: cle('a') }, P)).j.raz;
+  assert.deepEqual(Object.keys((await req('sync', { depuis: 0, raz: r2 }, P)).j.objets), ['reglages/boutique']);
+  assert.equal((await req('equipe', undefined, P)).j.equipe.length, 2);
+});
 test('compte bloqué, puis essais limités', async () => {
   await req('equipe', { action: 'actif', id: vid, actif: false }, P);
   assert.equal((await req('sync', { depuis: 0 }, V)).s, 401);

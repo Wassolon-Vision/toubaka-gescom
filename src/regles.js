@@ -6,6 +6,7 @@ const idOk = v => typeof v === 'string' && ID.test(v);
 const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
 export class Refus extends Error {}
 
+const DROITS = ['cre', 'prix', 'enc', 'av'], FONCTIONS = ['mm', 'av', 'aff'];
 const DOCS = {
   produits: d => {
     const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
@@ -26,6 +27,11 @@ const DOCS = {
   reglages: d => {
     const o = { nom: txt(d.nom, 80), tel: txt(d.tel, 60), adr: txt(d.adr, 120), taux: nb(d.taux ?? 0) };
     exige(o.taux >= 0 && o.taux <= 100, 'Pourcentage incorrect');
+    o.msg = txt(d.msg, 100);
+    for (const k of ['al', 'pl', 'dj']) if (d[k] !== undefined) { o[k] = nb(d[k]); exige(o[k] >= 0, 'Réglage incorrect'); }
+    for (const k of ['cats', 'uns']) if (Array.isArray(d[k])) o[k] = [...new Set(d[k].map(x => txt(x, 40).trim()).filter(Boolean))].slice(0, 40);
+    o.non = DROITS.filter(x => d.non?.includes?.(x)); // droits retirés aux vendeurs
+    o.cache = FONCTIONS.filter(x => d.cache?.includes?.(x)); // fonctions masquées
     return o;
   },
 };
@@ -91,18 +97,26 @@ function tiers(d, o) {
 }
 
 // Renvoie { data, pub }. "ancien" = document déjà en base, "couts" = prix d'achat connus du serveur.
-export function preparer(path, d, user, { ancien, couts = {}, maintenant = Date.now() } = {}) {
+export function preparer(path, d, user, { ancien, couts = {}, prix = {}, reglages = {}, maintenant = Date.now() } = {}) {
   const [c, id, reste] = String(path).split('/');
   exige(idOk(id) && reste === undefined && d && typeof d === 'object', 'Enregistrement incorrect');
-  const patron = user.role === 'patron';
+  const patron = user.role === 'patron', interdit = x => !patron && !!reglages.non?.includes(x);
   if (c === 'ops') {
     exige(Object.hasOwn(OPS, d.k), 'Opération inconnue');
     if (!patron) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au patron');
+    exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')), 'Le patron a retiré ce droit aux vendeurs');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
     if (!patron && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
+    // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au patron.
+    if (o.k === 'v') {
+      const hd = [];
+      if (interdit('cre') && o.m === 'cre') hd.push('cre');
+      if (interdit('prix') && o.l.some(l => prix[l.p] !== undefined && l.pv !== prix[l.p])) hd.push('prix');
+      if (hd.length) o.hd = hd;
+    }
     return { data: o, pub: vueVendeur(o) };
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
@@ -110,7 +124,7 @@ export function preparer(path, d, user, { ancien, couts = {}, maintenant = Date.
   const o = DOCS[c](d);
   if (d.arch === true) o.arch = true;
   if (!patron) { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
-    o.pl = ancien?.pl || 0; delete o.arch; delete o.par;
+    o.pl = (ancien ? ancien.pl : reglages.pl) || 0; delete o.arch; delete o.par;
     if (ancien?.par) o.par = ancien.par;
     if (ancien?.arch) o.arch = true;
   }
