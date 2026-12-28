@@ -228,3 +228,12 @@ test('deux boutiques : données séparées et accès du vendeur', async () => {
   assert.equal((await req('raz', { quoi: 'tout', cle: cle('8'), b: 'creme' }, A)).s, 200);
   assert.ok((await S(A, 'creme', {}, 0)).vider > 0); assert.equal(Object.keys((await S(A, 'tbk', {}, rt)).objets).length, avant, 'TOUBAKA intacte');
 });
+test('développeur : tout voir à la Crémerie, pas à TOUBAKA', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('fatou', '7');
+  const S = async (ck, b, envoi) => { let r = (await req('sync', { v: 2, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 2, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  await S(A, 'creme', { 'ops/ca': { k: 'd', t, cat: 'Matières premières', mt: 53123, note: 'Lait' } });
+  let r = await S(D, 'creme', { 'ops/cd': { k: 'd', t, cat: 'Matières premières', mt: 200 }, 'ops/cx': { k: 'a', t, ref: 'ca' } });
+  assert.deepEqual(r.refus, {}); assert.equal(r.objets['ops/ca'].mt, 53123); assert.ok(r.objets['ops/cd'] && r.objets['ops/cx']);
+  r = await S(F, 'creme', { 'ops/cf': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(r.refus['ops/cf']); assert.ok(!/53123/.test(JSON.stringify(r.objets)));
+  r = await S(D, 'tbk', { 'ops/tz': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(r.refus['ops/tz']); assert.ok(!/7311|4242|"pa"/.test(JSON.stringify(r.objets)));
+});

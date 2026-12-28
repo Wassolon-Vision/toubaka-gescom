@@ -31,7 +31,7 @@ function reseau(ip) {
 const TABLES = { tbk: 'objets', creme: 'objets_creme' }, TOUTES = Object.keys(TABLES);
 const acces = u => (u.role === 'patron' ? TOUTES : TOUTES.filter(b => String(u.acces || 'tbk').split(',').includes(b)));
 const choix = a => { const l = TOUTES.filter(b => Array.isArray(a) && a.includes(b)); if (!l.length) throw new Erreur(400, 'Choisissez une boutique.'); return l.join(','); };
-const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, acc: acces(u), ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true } : {}) });
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, acc: acces(u), ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true, cr: true } : {}) });
 // Le client utilise déjà l'application : un patron (pas le développeur) s'est connecté.
 const VENU = '(EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id) OR EXISTS(SELECT 1 FROM connus c WHERE c.user_id=users.id))';
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
@@ -211,13 +211,15 @@ const R = {
   },
   // Envoie les changements de l'appareil, puis renvoie ce qu'il ne connaît pas encore.
   async 'POST /api/sync'(req, env, b) {
-    const u = await session(req, env), chef = u.role === 'patron' && !u.dev, refus = {}, envoi = Object.entries(b.envoi || {});
+    const u = await session(req, env), refus = {}, envoi = Object.entries(b.envoi || {});
     if (envoi.length > LOT) throw new Erreur(413, 'Trop de données en une fois.');
     // Une ancienne version de l'application n'envoie pas la boutique : c'est TOUBAKA.
     const bout = b.b === undefined ? 'tbk' : String(b.b), ou = acces(u);
     if (!TOUTES.includes(bout)) throw new Erreur(400, 'Boutique inconnue.');
     if (!ou.includes(bout)) return json({ autre: ou[0], moi: moi(u) });
     const T = TABLES[bout];
+    // Le développeur voit tout à la Crémerie, mais pas les prix d'achat ni l'argent de TOUBAKA.
+    const qui = bout === 'creme' ? { ...u, dev: 0 } : u, chef = qui.role === 'patron' && !qui.dev;
     // Un appareil qui n'a pas vu la remise à zéro doit d'abord vider sa copie.
     const raz = Number((await env.DB.prepare(`SELECT data FROM ${T} WHERE path='systeme/raz'`).first())?.data || 0);
     if (raz && b.raz === undefined) throw new Erreur(409, 'Mettez l’application à jour.');
@@ -233,7 +235,7 @@ const R = {
       }
       const docs = [], ops = [];
       for (const [path, d] of envoi) try {
-        const { data, pub } = preparer(path, d, u, { anciens, couts, prix, reglages });
+        const { data, pub } = preparer(path, d, qui, { anciens, couts, prix, reglages });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
