@@ -104,3 +104,9 @@ body.sur-accueil #bq{display:none}
 .t2{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.t2 td,.t2 thead th{text-align:right;padding:0 0 10px;width:34%;font-size:15px}.t2 thead th{font-size:14px;border-bottom:2px solid var(--line)}.t2 td{font-weight:600;white-space:nowrap}.t2 .lb th{text-align:left;font-weight:400;font-size:14px;color:var(--mut);padding-top:10px}.t2 .fort td{font-weight:700;font-size:16px}.t2 .fort td:not(.to){color:var(--tb)}.t2 tr:not(.lb)+tr.lb{border-top:1px solid var(--line)}
 .t2 td,.t2 thead th{padding-left:9px}.t2 td:first-child,.t2 thead th:first-child{padding-left:0}
 @media(max-width:480px){.t2 td,.t2 .fort td{font-size:14px;letter-spacing:-.01em}}
+
+/* Crémerie : une seule page */
+[data-b=creme] .hb[data-v=ventes]{display:none}[data-b=creme] body:not(.dehors) header.top{background:linear-gradient(100deg,var(--blue) 0 calc(100% - 78px),var(--or) calc(100% - 77.5px))}
+.rap.cr{grid-template-columns:minmax(0,1fr)}.rap.cr p span{min-width:0}.hero.pt1{height:96px;margin:0;border-radius:14px}.gros.crb{gap:10px}.gros.crb button{background:var(--card);color:var(--to);border-color:var(--line)}.gros.crb .oui{background:var(--blue);color:#fff;border-color:var(--blue)}
+.rap.cr p{align-items:center}.rap.cr p span{font-size:16px;color:var(--ink)}.rap.cr b{white-space:nowrap;flex:none}.rap.cr .fin{border-top:2px solid var(--line);padding-top:12px}.rap.cr .fin span{font-weight:600}.rap.cr .fin b{font-size:27px}
+@media(min-width:900px){.gros.crb{grid-template-columns:1fr 1fr}.gros.crb button:only-child{grid-column:1/-1}.hero.pt1{height:190px}}
