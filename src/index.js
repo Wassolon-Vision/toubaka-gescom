@@ -130,6 +130,15 @@ const R = {
     return json({ ok: true });
   },
   // Crée ou remplace le code de secours. Il n'est renvoyé qu'une fois.
+  // Confirme le mot de passe avant de créer, changer ou retirer le code de sécurité.
+  async 'POST /api/verifier'(req, env, b) {
+    const u = await patron(req, env), f = 'mdp|' + u.id;
+    if (u.dev) throw new Erreur(403, 'Réservé au patron.');
+    await frein(env, f);
+    const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
+    if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
+    return json({ ok: true });
+  },
   async 'POST /api/secours'(req, env, b) {
     const u = await patron(req, env), f = 'mdp|' + u.id;
     await frein(env, f);
@@ -248,14 +257,14 @@ const R = {
     if (!ou.includes(bout)) return json({ autre: ou[0], moi: moi(u) });
     const T = TABLES[bout];
     // Le développeur voit tout à la Crémerie, mais pas les prix d'achat ni l'argent de TOUBAKA.
-    const qui = bout === 'creme' ? { ...u, dev: 0 } : u, chef = qui.role === 'patron' && !qui.dev;
+    const qui = bout === 'creme' ? { ...u, dev: 0, maint: !!u.dev } : u, chef = qui.role === 'patron' && !qui.dev;
     // Un appareil qui n'a pas vu la remise à zéro doit d'abord vider sa copie.
     const raz = Number((await env.DB.prepare(`SELECT data FROM ${T} WHERE path='systeme/raz'`).first())?.data || 0);
     if (raz && b.raz === undefined) throw new Erreur(409, 'Mettez l’application à jour.');
     if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi(u) });
     if (envoi.length) {
       let anciens = {}, couts = {}, prix = {}, reglages = {};
-      if (!chef) { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
+      if (!chef || u.dev) { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
         for (const [p, d] of envoi) { if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (d?.k === 'a') lire.add('ops/' + d.ref); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare(`SELECT path,data FROM ${T} WHERE path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...lire])).all();

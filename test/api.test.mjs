@@ -280,3 +280,17 @@ test('dépenses : un vendeur enregistre et voit seulement les siennes', async ()
   await S(A, { 'reglages/boutique': { nom: 'B', non: ['dep'] } }); assert.ok((await S(F, { 'ops/n6': { k: 'd', t, cat: 'x', mt: 5 } })).refus['ops/n6']);
   await S(A, { 'reglages/boutique': { nom: 'B' } });
 });
+test('code de sécurité : seul le patron le change', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  assert.equal((await req('verifier', { cle: cle('8') }, A)).s, 200); assert.equal((await req('verifier', { cle: cle('1') }, A)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, D)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, F)).s, 403);
+  const S = async (ck, b, envoi) => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const sc = { s: 'abcdefgh1234', h: cle('a'), v: true, d: 5 }, R = 'reglages/boutique';
+  for (const b of ['tbk', 'creme']) {
+    assert.deepEqual((await S(A, b, { [R]: { nom: 'B', sc } })).objets[R].sc, sc);
+    await S(D, b, { [R]: { nom: 'B2' } }); await S(D, b, { [R]: { nom: 'B2', sc: { ...sc, h: cle('b') } } });
+    const o = (await S(A, b, {})).objets[R]; assert.equal(o.nom, 'B2'); assert.deepEqual(o.sc, sc);
+  }
+  assert.deepEqual((await S(F, 'tbk', {})).objets[R].sc, sc);
+  assert.ok((await S(A, 'tbk', { [R]: { nom: 'B', sc: { s: 'x', h: 'y' } } })).refus[R]);
+  assert.ok(!(await S(A, 'tbk', { [R]: { nom: 'B' } })).objets[R].sc);
+});

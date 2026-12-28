@@ -59,6 +59,8 @@ const DOCS = {
     for (const k of ['cats', 'uns']) if (Array.isArray(d[k])) o[k] = [...new Set(d[k].map(x => txt(x, 40).trim()).filter(Boolean))].slice(0, 40);
     o.non = DROITS.filter(x => d.non?.includes?.(x)); // droits retirés aux vendeurs
     o.cache = FONCTIONS.filter(x => d.cache?.includes?.(x)); // fonctions masquées
+    // Code de sécurité demandé avant une vente (v) ou une modification : s sel, h empreinte, d minutes avant de le redemander.
+    if (d.sc) { exige(/^[a-z0-9]{8,40}$/.test(d.sc.s) && /^[0-9a-f]{64}$/.test(d.sc.h), 'Code de sécurité incorrect'); o.sc = { s: d.sc.s, h: d.sc.h, v: d.sc.v !== false, d: d.sc.d === 5 ? 5 : 0 }; }
     return o;
   },
 };
@@ -176,6 +178,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au patron');
   const ancien = anciens[path];
   const o = DOCS[c](d);
+  if (c === 'reglages' && (dev || user.maint)) { delete o.sc; if (ancien?.sc) o.sc = ancien.sc; } // seul le patron change le code de sécurité
   if (dev && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
   if (!patron && c === 'clients') { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
