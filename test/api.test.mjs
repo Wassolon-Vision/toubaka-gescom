@@ -47,7 +47,7 @@ test('vendeur : ne reçoit aucun prix d’achat', async () => {
 test('vendeur : vend, mais ne peut rien faire d’autre', async () => {
   const r = await req('sync', { depuis: 0, envoi: { 'clients/k1': { nom: 'Client', pl: 9e9, arch: true },
     'ops/v1': { k: 'v', t, n: 'R1', m: 'cre', i: 'k1', c: 'Client', av: 100000, am: 'mm', l: [{ p: 'p1', nm: 'Ventilateur', q: 2, pv: 350000, pa: 1 }], u: 1, un: 'Patron' },
-    'produits/p1': { nom: 'Pirate', pv: 1 }, 'ops/d2': { k: 'd', t, cat: 'x', mt: 5 }, 'ops/a1': { k: 'a', t, ref: 'v1' }, 'ops/r1': { k: 'r', t, w: 'k', i: 'k1', mt: 50000 }, 'ops/r2': { k: 'r', t, w: 'k', i: 'k1', mt: -5 } } }, V);
+    'produits/p1': { nom: 'Pirate', pv: 1 }, 'ops/d2': { k: 'd', t, cat: 'x', mt: 5, em: 'e1', mo: '2026-12' }, 'ops/a1': { k: 'a', t, ref: 'v1' }, 'ops/r1': { k: 'r', t, w: 'k', i: 'k1', mt: 50000 }, 'ops/r2': { k: 'r', t, w: 'k', i: 'k1', mt: -5 } } }, V);
   assert.deepEqual(Object.keys(r.j.refus).sort(), ['ops/a1', 'ops/d2', 'ops/r2', 'produits/p1']);
   assert.equal((await req('equipe', undefined, V)).s, 403);
   const p = (await req('sync', { depuis: 0 }, P)).j.objets;
@@ -204,7 +204,7 @@ test('développeur : aucun prix d’achat reçu, ni effacé', async () => {
   let r = await S(D); assert.equal(r.moi.lim, true); assert.ok(!/7311|4242|"pa"|Grossiste/.test(JSON.stringify(r.objets))); assert.equal(r.objets['produits/z1'].pv, 9000);
   r = await S(D, { 'produits/z1': { nom: 'Lampe LED', pa: 1, pv: 9500 }, 'produits/z2': { nom: 'Neuf', pa: 5, pv: 10 }, 'ops/zi': { k: 'm', t, p: 'z2', ty: 'init', q: 3 }, 'ops/zp': { k: 'm', t, p: 'z1', ty: 'perte', q: -1, pa: 1 },
     'ops/zv': { k: 'v', t, n: 'x', m: 'esp', l: [{ p: 'z1', nm: 'L', q: 1, pv: 9500, pa: 0 }] }, 'ops/zx': { k: 'a', t, ref: 'zv' }, 'ops/zb': { k: 'a', t, ref: 'za' }, 'ops/zc': { k: 'a', t, ref: 'zd' }, 'ops/zq': { k: 'm', t, p: 'z1', ty: 'appro', q: 1, pa: 1, pay: 'hors' }, 'ops/ze': { k: 'd', t, cat: 'x', mt: 1 }, 'emp/zz': { nom: 'E', hs: { '2026-12': 1 } }, 'fourn/zz': { nom: 'F' } });
-  assert.deepEqual(Object.keys(r.refus).sort(), ['emp/zz', 'fourn/zz', 'ops/zb', 'ops/zc', 'ops/ze', 'ops/zq']);
+  assert.deepEqual(Object.keys(r.refus).sort(), ['emp/zz', 'fourn/zz', 'ops/zb', 'ops/zc', 'ops/zq']);
   const o = (await S(A)).objets; assert.deepEqual([o['produits/z1'].pa, o['produits/z1'].nom, o['produits/z2'].pa, o['ops/zp'].pa, o['ops/zv'].l[0].pa], [7311, 'Lampe LED', 0, 7311, 7311]); assert.ok(o['ops/zx']);
   assert.equal((await S(D, { 'ops/zy': { k: 'a', t, ref: 'zv' } })).refus['ops/zy'], undefined, 'vente déjà en ligne');
 });
@@ -235,7 +235,7 @@ test('développeur : tout voir à la Crémerie, pas à TOUBAKA', async () => {
   let r = await S(D, 'creme', { 'ops/cd': { k: 'd', t, cat: 'Matières premières', mt: 200 }, 'ops/cx': { k: 'a', t, ref: 'ca' } });
   assert.deepEqual(r.refus, {}); assert.equal(r.objets['ops/ca'].mt, 53123); assert.ok(r.objets['ops/cd'] && r.objets['ops/cx']);
   r = await S(F, 'creme', { 'ops/cf': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(r.refus['ops/cf']); assert.ok(!/53123/.test(JSON.stringify(r.objets)));
-  r = await S(D, 'tbk', { 'ops/tz': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(r.refus['ops/tz']); assert.ok(!/7311|4242|"pa"/.test(JSON.stringify(r.objets)));
+  r = await S(D, 'tbk', { 'ops/tz': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(!r.refus['ops/tz']); assert.ok(!/7311|4242|"pa"/.test(JSON.stringify(r.objets)));
 });
 test('finances : patron seulement', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
@@ -266,4 +266,17 @@ test('assistant : chacun sa conversation avec le patron', async () => {
   assert.ok(!/four/.test(JSON.stringify((await M(D, { avec: f.id })).j)), 'le développeur ne lit pas les vendeurs');
   assert.equal((await M(A, { tous: 1, tx: 'Réunion à 8 h', cid: 'cccccc' })).s, 200); assert.equal(await sy(F), 1); assert.equal(await sy(D), 0);
   await M(F, { tous: 1, tx: 'coucou', cid: 'dddddd' }); assert.ok(!/coucou/.test(JSON.stringify((await M(D, {})).j)));
+});
+test('dépenses : un vendeur enregistre et voit seulement les siennes', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi) => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  let r = await S(F, { 'ops/n1': { k: 'd', t, cat: 'Transport', mt: 7001 }, 'ops/n2': { k: 'd', t, cat: 'Salaire', mt: 7002, em: 'e1', mo: '2026-12' }, 'ops/n3': { k: 'd', t, cat: 'Commission', mt: 7003, i: 'k1' } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/n2', 'ops/n3']); assert.equal(r.objets['ops/n1'].mt, 7001);
+  await S(D, { 'ops/n4': { k: 'd', t, cat: 'Autre', mt: 7004, note: 'x' } }); await S(A, { 'ops/n5': { k: 'd', t, cat: 'Loyer', mt: 7005 } });
+  const dep = o => Object.values(o).filter(x => x.k === 'd').map(x => x.mt);
+  assert.deepEqual(dep((await S(F, {})).objets), [7001]); assert.ok(!dep((await S(D, {})).objets).some(x => [7001, 7005].includes(x)));
+  r = await S(A, {}); assert.ok([7001, 7004, 7005].every(x => dep(r.objets).includes(x))); assert.equal(r.objets['ops/n1'].un, 'nene');
+  assert.ok((await S(F, { 'ops/nx': { k: 'a', t, ref: 'n1' } })).refus['ops/nx']); await S(A, { 'ops/ny': { k: 'a', t, ref: 'n1' } }); assert.equal((await S(F, {})).objets['ops/ny'].ref, 'n1');
+  await S(A, { 'reglages/boutique': { nom: 'B', non: ['dep'] } }); assert.ok((await S(F, { 'ops/n6': { k: 'd', t, cat: 'x', mt: 5 } })).refus['ops/n6']);
+  await S(A, { 'reglages/boutique': { nom: 'B' } });
 });

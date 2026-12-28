@@ -264,7 +264,7 @@ const R = {
       }
       const docs = [], ops = [];
       for (const [path, d] of envoi) try {
-        const { data, pub } = preparer(path, d, qui, { anciens, couts, prix, reglages });
+        const { data, pub } = preparer(path, d, qui, { anciens, couts, prix, reglages, dep: bout === 'tbk' });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       const notes = docs.filter(d => d.path.startsWith('notes/')).map(d => d.path);
@@ -282,9 +282,11 @@ const R = {
     // Une ancienne version de l'application ne connaît pas les employés (v2), les finances ni les notes (v3).
     const depuis = Math.max(0, Number(b.depuis) || 0), col = chef ? 'data' : 'pub';
     const v = Number(b.v) || 0, pat = estPatron(u);
+    // Lignes privées : les notes, et les dépenses pour qui n'est pas patron. Seul leur auteur les reçoit.
+    const prive = "path LIKE 'notes/%'" + (chef || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL)");
     const [mx, rs, nl] = await env.DB.batch([
       env.DB.prepare(`SELECT COALESCE(MAX(n),0) m FROM ${T}`),
-      env.DB.prepare(`SELECT n,path,CASE WHEN path LIKE 'notes/%' THEN data ELSE ${col} END d FROM ${T} WHERE n>? AND (CASE WHEN path LIKE 'notes/%' THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
+      env.DB.prepare(`SELECT n,path,CASE WHEN ${prive} THEN data ELSE ${col} END d FROM ${T} WHERE n>? AND (CASE WHEN ${prive} THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
       nonLus(env, u, pat)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.

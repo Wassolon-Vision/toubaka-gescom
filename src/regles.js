@@ -6,7 +6,7 @@ const idOk = v => typeof v === 'string' && ID.test(v);
 const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
 export class Refus extends Error {}
 
-const DROITS = ['cre', 'prix', 'enc', 'av'], FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DROITS = ['cre', 'prix', 'enc', 'av', 'dep'], FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DOCS = {
   produits: d => {
     const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
@@ -144,7 +144,7 @@ function tiers(d, o) {
 }
 
 // Renvoie { data, pub }. "ancien" = document déjà en base, "couts" = prix d'achat connus du serveur.
-export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, reglages = {}, maintenant = Date.now() } = {}) {
+export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, reglages = {}, dep = false, maintenant = Date.now() } = {}) {
   const [c, id, reste] = String(path).split('/');
   exige(idOk(id) && reste === undefined && d && typeof d === 'object', 'Enregistrement incorrect');
   // Le développeur gère l'application, mais ne voit ni n'écrit les prix d'achat et l'argent du commerce.
@@ -154,8 +154,9 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     const vise = d.k === 'a' ? anciens['ops/' + d.ref] : d; // opération annulée
     const permisDev = dev && ((d.k === 'a' && vise?.k === 'v') || (vise?.k === 'm' && ['init', 'inv', 'perte'].includes(vise.ty)));
     if (!chef && !permisDev) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
+      || (dep && d.k === 'd' && !d.em && !d.i) // dépense du commerce : son auteur la voit, pas les autres vendeurs
       || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au patron');
-    exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')), 'Le patron a retiré ce droit aux vendeurs');
+    exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')) && !(d.k === 'd' && interdit('dep')), 'Le patron a retiré ce droit aux vendeurs');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
