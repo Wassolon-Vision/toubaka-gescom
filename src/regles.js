@@ -12,6 +12,10 @@ const DOCS = {
     const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
     const cb = txt(d.cb, 60).trim(); if (cb) o.cb = cb; // code-barres
     exige(o.nom && o.pa >= 0 && o.pv > 0 && o.al >= 0, 'Produit incomplet');
+    if (d.pg) { // prix en gros, et quantité à partir de laquelle il s'applique (0 = au choix du vendeur)
+      o.pg = nb(d.pg); o.qg = nb(d.qg ?? 0);
+      exige(o.pg > 0 && o.pg <= o.pv && o.qg >= 0, 'Prix en gros incorrect');
+    }
     return o;
   },
   clients: d => {
@@ -51,6 +55,7 @@ const OPS = {
     const l = d.l.map(x => {
       const y = { p: x.p, nm: txt(x.nm, 80), q: nb(x.q), pv: nb(x.pv), pa: nb(x.pa ?? 0) };
       exige(idOk(y.p) && y.q > 0 && y.pv >= 0 && y.pa >= 0, 'Ligne de vente incorrecte');
+      if (x.gr) y.gr = true; // vendu au prix en gros
       return y;
     });
     const o = { n: txt(d.n, 40), m: ['esp', 'mm', 'cre'].includes(d.m) ? d.m : 'autre', c: txt(d.c, 60), tel: txt(d.tel, 30), l };
@@ -135,7 +140,8 @@ export function preparer(path, d, user, { ancien, couts = {}, prix = {}, reglage
     if (o.k === 'v') {
       const hd = [];
       if (interdit('cre') && o.m === 'cre') hd.push('cre');
-      if (interdit('prix') && o.l.some(l => prix[l.p] !== undefined && l.pv !== prix[l.p])) hd.push('prix');
+      const juste = (l, x) => !x || l.pv === x.pv || (x.pg > 0 && l.pv === x.pg && l.q >= (x.qg || 0));
+      if (interdit('prix') && !o.l.every(l => juste(l, prix[l.p]))) hd.push('prix');
       if (hd.length) o.hd = hd;
     }
     return { data: o, pub: vueVendeur(o) };

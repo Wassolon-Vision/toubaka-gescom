@@ -182,3 +182,16 @@ test('développeur : accès complet, sans pouvoir sur le patron livré', async (
   assert.equal((await req('raz', { quoi: 'tout', cle: cle('7') }, D)).s, 403); assert.equal((await req('equipe', null, C)).s, 200);
   assert.equal((await req('equipe', { action: 'actif', id: id('devel'), actif: false }, C)).s, 200); assert.equal((await req('equipe', null, D)).s, 401, 'le patron retire l’accès');
 });
+test('prix en gros : vu par le vendeur, prix d’achat caché, seuil contrôlé', async () => {
+  const A = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
+  await req('equipe', { action: 'ajouter', nom: 'Kadi', login: 'kadi', role: 'vendeur', cle: cle('9') }, A);
+  const cv = await req('connexion', { login: 'kadi', cle: cle('9') }); assert.equal(cv.s, 200, JSON.stringify([cv.j, (await req('equipe', null, A)).j]));
+  const V = cv.ck, raz = (await req('sync', { v: 2, depuis: 0, raz: 0 }, A)).j.vider ?? 0;
+  const pr = { nom: 'Riz', pa: 400, pv: 600, un: 'sac', al: 1, pg: 500, qg: 10 };
+  const r = await req('sync', { v: 2, depuis: 0, raz, envoi: { 'produits/g1': pr, 'produits/g2': { ...pr, nom: 'X', pg: 700 }, 'produits/g3': { ...pr, nom: 'Y', pg: 0 }, 'reglages/boutique': { nom: 'B', non: ['prix'] } } }, A);
+  assert.deepEqual(Object.keys(r.j.refus), ['produits/g2']);
+  const v = (q, pv, gr) => ({ k: 'v', t, n: 'g', m: 'esp', l: [{ p: 'g1', nm: 'Riz', q, pv, gr }] });
+  const rv = await req('sync', { v: 2, depuis: 0, raz, envoi: { 'ops/g10': v(10, 500, true), 'ops/g9': v(9, 500, true), 'ops/gd': v(9, 600) } }, V); assert.equal(rv.s, 200, JSON.stringify(rv.j)); const s = rv.j.objets;
+  assert.deepEqual([s['produits/g1'].pg, s['produits/g1'].qg, s['produits/g3'].pg], [500, 10, undefined]); assert.ok(!('pa' in s['produits/g1']) && !JSON.stringify(s).includes('"pa"'));
+  const o = (await req('sync', { v: 2, depuis: 0, raz }, A)).j.objets; assert.deepEqual([o['ops/g10'].hd, o['ops/g9'].hd, o['ops/gd'].hd], [undefined, ['prix'], undefined]); assert.equal(o['ops/g10'].l[0].gr, true); assert.equal(o['ops/g10'].l[0].pa, 400);
+});

@@ -217,7 +217,7 @@ const R = {
         const lire = new Set(['reglages/boutique']);
         for (const [p, d] of envoi) { if (p.startsWith('clients/')) lire.add(p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare('SELECT path,data FROM objets WHERE path IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...lire])).all();
-        for (const r of results) { const d = JSON.parse(r.data); if (r.path.startsWith('clients/')) anciens[r.path] = d; else if (r.path === 'reglages/boutique') reglages = d; else { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d.pv; } }
+        for (const r of results) { const d = JSON.parse(r.data); if (r.path.startsWith('clients/')) anciens[r.path] = d; else if (r.path === 'reglages/boutique') reglages = d; else { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
       }
       const docs = [], ops = [];
       for (const [path, d] of envoi) try {
