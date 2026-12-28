@@ -23,7 +23,7 @@ const t = Date.now();
 test('installation : code exigé, une seule fois', async () => {
   assert.equal((await req('etat')).j.installe, false);
   assert.equal((await req('installer', { code: 'faux', login: 'patron', nom: 'P', cle: cle('a') })).s, 403);
-  const r = await req('installer', { code: 'code-test', login: 'patron', nom: 'Patron', cle: cle('a') });
+  const r = await req('installer', { code: 'code-test', login: 'patron', nom: 'PDG', cle: cle('a') });
   assert.equal(r.s, 200); P = r.ck;
   assert.equal((await req('installer', { code: 'code-test', login: 'autre', nom: 'X', cle: cle('b') })).s, 409);
 });
@@ -46,7 +46,7 @@ test('vendeur : ne reçoit aucun prix d’achat', async () => {
 });
 test('vendeur : vend, mais ne peut rien faire d’autre', async () => {
   const r = await req('sync', { depuis: 0, envoi: { 'clients/k1': { nom: 'Client', pl: 9e9, arch: true },
-    'ops/v1': { k: 'v', t, n: 'R1', m: 'cre', i: 'k1', c: 'Client', av: 100000, am: 'mm', l: [{ p: 'p1', nm: 'Ventilateur', q: 2, pv: 350000, pa: 1 }], u: 1, un: 'Patron' },
+    'ops/v1': { k: 'v', t, n: 'R1', m: 'cre', i: 'k1', c: 'Client', av: 100000, am: 'mm', l: [{ p: 'p1', nm: 'Ventilateur', q: 2, pv: 350000, pa: 1 }], u: 1, un: 'PDG' },
     'produits/p1': { nom: 'Pirate', pv: 1 }, 'ops/d2': { k: 'd', t, cat: 'x', mt: 5, em: 'e1', mo: '2026-12' }, 'ops/a1': { k: 'a', t, ref: 'v1' }, 'ops/r1': { k: 'r', t, w: 'k', i: 'k1', mt: 50000 }, 'ops/r2': { k: 'r', t, w: 'k', i: 'k1', mt: -5 } } }, V);
   assert.deepEqual(Object.keys(r.j.refus).sort(), ['ops/a1', 'ops/d2', 'ops/r2', 'produits/p1']);
   assert.equal((await req('equipe', undefined, V)).s, 403);
@@ -110,7 +110,7 @@ test('compte bloqué, puis essais limités', async () => {
   for (let i = 0; i < 8; i++) await req('connexion', { login: 'patron', cle: cle('f') });
   assert.equal((await req('connexion', { login: 'patron', cle: cle('a') })).s, 429);
 });
-test('code de secours : une fois, réservé au patron, déconnecte tout', async () => {
+test('code de secours : une fois, réservé au PDG, déconnecte tout', async () => {
   const A = P; assert.equal((await req('sync', { depuis: 0, raz: 0 }, A)).j.moi.sec, false);
   const s0 = await req('equipe', { action: 'ajouter', nom: 'Awa', login: 'awa', cle: cle('1') }, A); assert.equal(s0.s, 200);
   const W = (await req('connexion', { login: 'awa', cle: cle('1') })); assert.equal(W.j.moi.sec, undefined);
@@ -122,7 +122,7 @@ test('code de secours : une fois, réservé au patron, déconnecte tout', async 
   const rec = (login, c, k = '2') => req('recuperer', { login, code: c, cle: cle(k) });
   for (const [l, c] of [['patron', vieux], ['patron', ''], ['awa', code], ['inconnu', code]]) assert.equal((await rec(l, c)).s, 403);
   assert.equal((await req('recuperer', { login: 'patron', code, cle: 'court' })).s, 400); // le code reste valable
-  const deux = await Promise.all([rec('Patron', ' ' + code.toLowerCase().replaceAll('-', ' ')), rec('patron', code)]);
+  const deux = await Promise.all([rec('PDG', ' ' + code.toLowerCase().replaceAll('-', ' ')), rec('patron', code)]);
   assert.deepEqual(deux.map(x => x.s).sort(), [200, 403]);
   const ok = deux.find(x => x.s === 200); assert.equal(ok.j.moi.sec, true); assert.notEqual(ok.j.code, code);
   assert.equal((await req('equipe', null, A)).s, 401); assert.equal((await req('equipe', null, ok.ck)).s, 200);
@@ -136,7 +136,7 @@ test('code de secours : une fois, réservé au patron, déconnecte tout', async 
   assert.equal((await rec('awa', w)).s, 403);
   for (let i = 0; i < 8; i++) await rec('zed', 'x'); assert.equal((await rec('zed', 'x')).s, 429);
 });
-test('employés, salaires et codes-barres : réservés au patron, sauf le code', async () => {
+test('employés, salaires et codes-barres : réservés au PDG, sauf le code', async () => {
   const c = await req('connexion', { login: 'patron', cle: cle('2') }), raz = 0;
   const vid2 = (await req('sync', { v: 2, depuis: 0, raz }, c.ck)).j, z = vid2.vider ?? raz;
   const envoi = { 'emp/e1': { nom: 'Mamadou', hs: { '2026-12': 900000 } }, 'emp/e2': { nom: 'X', hs: {} }, 'emp/e3': { nom: 'X', hs: { '2026-13': 5 } }, 'produits/cb1': { nom: 'Radio', pa: 777, pv: 900, cb: ' 6001234567892 ' },
@@ -170,18 +170,18 @@ test('attaque depuis plusieurs connexions : compte fermé, sauf aux appareils co
   assert.equal((await c('sira', '5', '203.0.113.9', connu)).s, 200, 'appareil connu accepté');
   for (let i = 0; i < 8; i++) await c('ipv6', 'f', '2001:db8:1:2::' + i); assert.equal((await c('ipv6', 'f', '2001:db8:1:2:9::1')).s, 429, 'même réseau IPv6');
 });
-test('développeur : accès complet, sans pouvoir sur le patron livré', async () => {
+test('développeur : accès complet, sans pouvoir sur le PDG livré', async () => {
   const con = (login, k) => req('connexion', { login, cle: cle(k) }), A = (await con('patron', '2')).ck;
   await req('equipe', { action: 'ajouter', nom: 'Dev', login: 'devel', role: 'dev', cle: cle('7') }, A);
   const l = (await req('equipe', { action: 'ajouter', nom: 'Client', login: 'client', role: 'patron', cle: cle('8') }, A)).j.equipe, id = x => l.find(u => u.login === x).id;
   assert.equal(l.find(u => u.login === 'devel').dev, 1); assert.equal(l.find(u => u.login === 'client').venu, 0); assert.ok(!JSON.stringify(l).includes('hash'));
   const d = await con('devel', '7'), D = d.ck; assert.equal(d.j.moi.dev, true); assert.equal(d.j.moi.role, 'patron');
-  assert.equal((await req('equipe', { action: 'modifier', id: id('client'), nom: 'Client 2', role: 'patron' }, D)).s, 403, 'un patron utilise déjà l’application');
+  assert.equal((await req('equipe', { action: 'modifier', id: id('client'), nom: 'Client 2', role: 'patron' }, D)).s, 403, 'un PDG utilise déjà l’application');
   assert.equal((await req('equipe', { action: 'ajouter', nom: 'Z', login: 'zorro', role: 'patron', cle: cle('7') }, D)).s, 403);
   const c = await con('client', '8'), C = c.ck; assert.ok(!('dev' in c.j.moi));
   for (const b of [{ action: 'actif', actif: false }, { action: 'modifier', nom: 'X', role: 'vendeur' }, { action: 'motdepasse', cle: cle('7') }]) assert.equal((await req('equipe', { ...b, id: id('client') }, D)).s, 403);
   assert.equal((await req('raz', { quoi: 'tout', cle: cle('7') }, D)).s, 403); assert.equal((await req('equipe', null, C)).s, 200);
-  assert.equal((await req('equipe', { action: 'actif', id: id('devel'), actif: false }, C)).s, 200); assert.equal((await req('equipe', null, D)).s, 401, 'le patron retire l’accès');
+  assert.equal((await req('equipe', { action: 'actif', id: id('devel'), actif: false }, C)).s, 200); assert.equal((await req('equipe', null, D)).s, 401, 'le PDG retire l’accès');
 });
 test('prix en gros : vu par le vendeur, prix d’achat caché, seuil contrôlé', async () => {
   const A = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
@@ -244,14 +244,14 @@ test('finances : patron seulement', async () => {
   assert.deepEqual(Object.keys(r.refus), ['fin/x']); assert.equal(r.objets['fin/p1'].tot, 961234); assert.equal(r.objets['ops/fx1'].cp, 'hors');
   assert.ok(!(await S(A, {}, 2)).objets['fin/p1'], 'ancienne version');
   for (const ck of [D, F]) { r = await S(ck, { 'fin/z': { ty: 'epargne', nom: 'E' }, 'ops/fz': { k: 'f', t, i: 'p1', mt: 5 } }); assert.equal(Object.keys(r.refus).length, 2); assert.ok(!/9612|9611/.test(JSON.stringify(r.objets))); }
-  // bloc-notes : privé, même pour le patron
+  // bloc-notes : privé, même pour le PDG
   await S(F, { 'notes/n1': { ti: 'Secret', tx: 'note de Fatou', t } });
   assert.equal((await S(F, {})).objets['notes/n1'].ti, 'Secret');
   for (const ck of [A, D]) { r = await S(ck, { 'notes/n1': { ti: 'Vol', tx: 'x', t } }); assert.ok(r.refus['notes/n1']); assert.ok(!r.objets['notes/n1']); }
   assert.equal((await S(F, {})).objets['notes/n1'].tx, 'note de Fatou');
   assert.equal((await S(F, { 'notes/n1': { ti: '', tx: '', t, arch: true } })).objets['notes/n1'].arch, true);
 });
-test('assistant : chacun sa conversation avec le patron', async () => {
+test('assistant : chacun sa conversation avec le PDG', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7'), M = (ck, b) => req('messages', b, ck);
   assert.equal((await req('messages', {})).s, 401);
   assert.equal((await M(F, { tx: ' ', cid: 'aaaaaa' })).s, 400);
@@ -280,7 +280,7 @@ test('dépenses : un vendeur enregistre et voit seulement les siennes', async ()
   await S(A, { 'reglages/boutique': { nom: 'B', non: ['dep'] } }); assert.ok((await S(F, { 'ops/n6': { k: 'd', t, cat: 'x', mt: 5 } })).refus['ops/n6']);
   await S(A, { 'reglages/boutique': { nom: 'B' } });
 });
-test('code de sécurité : seul le patron le change', async () => {
+test('code de sécurité : seul le PDG le change', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
   assert.equal((await req('verifier', { cle: cle('8') }, A)).s, 200); assert.equal((await req('verifier', { cle: cle('1') }, A)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, D)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, F)).s, 403);
   const S = async (ck, b, envoi) => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };

@@ -32,7 +32,7 @@ const TABLES = { tbk: 'objets', creme: 'objets_creme' }, TOUTES = Object.keys(TA
 const acces = u => (u.role === 'patron' ? TOUTES : TOUTES.filter(b => String(u.acces || 'tbk').split(',').includes(b)));
 const choix = a => { const l = TOUTES.filter(b => Array.isArray(a) && a.includes(b)); if (!l.length) throw new Erreur(400, 'Choisissez une boutique.'); return l.join(','); };
 const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, acc: acces(u), ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true, cr: true } : {}) });
-// Le client utilise déjà l'application : un patron (pas le développeur) s'est connecté.
+// Le client utilise déjà l'application : un PDG (pas le développeur) s'est connecté.
 const VENU = '(EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id) OR EXISTS(SELECT 1 FROM connus c WHERE c.user_id=users.id))';
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
 
@@ -133,7 +133,7 @@ const R = {
   // Confirme le mot de passe avant de créer, changer ou retirer le code de sécurité.
   async 'POST /api/verifier'(req, env, b) {
     const u = await patron(req, env), f = 'mdp|' + u.id;
-    if (u.dev) throw new Erreur(403, 'Réservé au patron.');
+    if (u.dev) throw new Erreur(403, 'Réservé au PDG.');
     await frein(env, f);
     const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
     if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
@@ -172,7 +172,7 @@ const R = {
   async 'POST /api/equipe'(req, env, b) {
     const p = await patron(req, env);
     // Après la livraison, le développeur ne peut pas se donner un accès de patron.
-    if (p.dev && b.role === 'patron' && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le patron utilise déjà l’application. Lui seul peut créer un autre patron.');
+    if (p.dev && b.role === 'patron' && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le PDG utilise déjà l’application. Lui seul peut créer un autre patron.');
     if (b.action === 'ajouter') {
       const { login, nom } = identite(b), s = await secret(b.cle), [role, dev] = rang(b.role);
       const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,acces,sel,hash,cree) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, b.acces ? choix(b.acces) : 'tbk', s.sel, s.hash, Date.now()).run();
@@ -180,7 +180,7 @@ const R = {
     } else {
       const id = Number(b.id);
       if (id === p.id) throw new Erreur(400, 'Modifiez votre propre compte dans « Mon compte ».');
-      if (p.dev && await env.DB.prepare(`SELECT 1 x FROM users WHERE id=? AND role='patron' AND dev=0 AND ${VENU}`).bind(id).first()) throw new Erreur(403, 'Le développeur ne peut pas modifier ni bloquer le patron.');
+      if (p.dev && await env.DB.prepare(`SELECT 1 x FROM users WHERE id=? AND role='patron' AND dev=0 AND ${VENU}`).bind(id).first()) throw new Erreur(403, 'Le développeur ne peut pas modifier ni bloquer le PDG.');
       const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id), oubli = env.DB.prepare('DELETE FROM secours WHERE user_id=?').bind(id);
       if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme, oubli]); }
       else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme, oubli]);
@@ -207,7 +207,7 @@ const R = {
   // Remise à zéro. Les comptes et les réglages restent. "systeme/raz" prévient les autres appareils.
   async 'POST /api/raz'(req, env, b) {
     const u = await patron(req, env), f = 'mdp|' + u.id;
-    if (u.dev && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le patron utilise déjà l’application. Lui seul peut effacer les données.');
+    if (u.dev && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le PDG utilise déjà l’application. Lui seul peut effacer les données.');
     if (!['ops', 'tout'].includes(b.quoi)) throw new Erreur(400, 'Choisissez ce qu’il faut effacer.');
     await frein(env, f);
     const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
@@ -218,8 +218,8 @@ const R = {
       env.DB.prepare(`INSERT OR REPLACE INTO ${T}(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)`).bind(String(raz), u.id, raz)]);
     return json({ raz });
   },
-  /* Assistant commercial. Un vendeur (ou le développeur) écrit au patron et ne voit que sa conversation.
-     Le patron choisit la personne (avec), ou écrit à tous les vendeurs (tous). Sans avec : liste des conversations. */
+  /* Assistant commercial. Un vendeur (ou le développeur) écrit au PDG et ne voit que sa conversation.
+     Le PDG choisit la personne (avec), ou écrit à tous les vendeurs (tous). Sans avec : liste des conversations. */
   async 'POST /api/messages'(req, env, b) {
     const u = await session(req, env), pat = estPatron(u), t = Date.now();
     let avec = u.id;
@@ -304,7 +304,7 @@ const R = {
   },
 };
 const estPatron = u => u.role === 'patron' && !u.dev;
-// Une personne qui a une conversation avec le patron : vendeur ou développeur
+// Une personne qui a une conversation avec le PDG : vendeur ou développeur
 const CONTACT = "NOT (role='patron' AND dev=0)";
 const nonLus = (env, u, pat) => pat
   ? env.DB.prepare(`SELECT COUNT(*) n FROM messages WHERE lu=0 AND pat=0 AND avec IN (SELECT id FROM users WHERE ${CONTACT})`)
@@ -312,7 +312,7 @@ const nonLus = (env, u, pat) => pat
 const rang = r => r === 'dev' ? ['patron', 1] : [r === 'patron' ? 'patron' : 'vendeur', 0];
 async function patron(req, env) {
   const u = await session(req, env);
-  if (u.role !== 'patron') throw new Erreur(403, 'Réservé au patron.');
+  if (u.role !== 'patron') throw new Erreur(403, 'Réservé au PDG.');
   return u;
 }
 
