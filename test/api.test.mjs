@@ -151,3 +151,22 @@ test('employés, salaires et codes-barres : réservés au patron, sauf le code',
   assert.equal(Object.keys(v.j.refus).length, 2); assert.equal(v.j.objets['produits/cb1'].cb, '6001234567892');
   assert.ok(!/Mamadou|900000|100000|777|Absence/.test(JSON.stringify(v.j.objets)));
 });
+test('appareils : liste, déconnexion d’un seul', async () => {
+  const con = ua => req('connexion', { login: 'sira', cle: cle('5') }, null, { 'user-agent': ua });
+  const A = await con('Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile Safari/537.36'), B2 = await con('Mozilla/5.0 (Windows NT 10.0) Chrome/140 Safari/537.36 Edg/140');
+  const l = (await req('appareils', null, B2.ck)).j, tel = l.liste.find(x => x.app === 'Chrome sur Android');
+  assert.equal(l.liste[0].ici, true); assert.equal(l.liste[0].app, 'Edge sur Windows'); assert.ok(tel && tel.vu && !tel.ici && !('jeton' in tel));
+  const autre = (await req('connexion', { login: 'patron', cle: cle('2') })).ck;
+  await req('appareils', { id: tel.id }, autre); assert.equal((await req('appareils', null, A.ck)).s, 200, 'un autre compte ne peut rien fermer');
+  await req('appareils', { id: tel.id }, B2.ck); assert.equal((await req('appareils', null, A.ck)).s, 401);
+  await req('appareils', { id: l.liste[0].id }, B2.ck); assert.equal((await req('appareils', null, B2.ck)).s, 200);
+  assert.equal((await req('appareils', {}, B2.ck)).j.autres, 0);
+});
+test('attaque depuis plusieurs connexions : compte fermé, sauf aux appareils connus', async () => {
+  const c = async (login, k, ip, ck) => { const r = await fetch(B + '/api/connexion', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip, ...(ck ? { cookie: ck } : {}) }, body: JSON.stringify({ login, cle: cle(k) }) }); return { s: r.status, c: r.headers.getSetCookie().find(x => x.startsWith('gescom_c='))?.split(';')[0] }; };
+  const connu = (await c('sira', '5', '203.0.113.200')).c; assert.ok(connu);
+  for (let i = 0; i < 40; i++) assert.equal((await c('sira', 'f', '198.51.100.' + i)).s, 403);
+  assert.equal((await c('sira', '5', '203.0.113.9')).s, 429, 'appareil inconnu bloqué');
+  assert.equal((await c('sira', '5', '203.0.113.9', connu)).s, 200, 'appareil connu accepté');
+  for (let i = 0; i < 8; i++) await c('ipv6', 'f', '2001:db8:1:2::' + i); assert.equal((await c('ipv6', 'f', '2001:db8:1:2:9::1')).s, 429, 'même réseau IPv6');
+});

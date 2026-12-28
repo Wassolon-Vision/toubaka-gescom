@@ -14,32 +14,50 @@ const json = (o, status = 200, h = {}) => new Response(typeof o === 'string' ? o
 class Erreur extends Error { constructor(status, m) { super(m); this.status = status; } }
 const LOGIN = /^[a-z0-9._-]{3,30}$/, CLE = /^[0-9a-f]{64}$/;
 const cookie = (v, age) => `gescom=${v}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+const lire = (req, nom) => new RegExp('(?:^|;\\s*)' + nom + '=([0-9a-f]{64})').exec(req.headers.get('cookie') || '')?.[1];
+// Nom simple de l'appareil, par exemple « Chrome sur Android »
+function appareil(req) {
+  const a = req.headers.get('user-agent') || '', t = l => l.find(([x]) => x.test(a))?.[1];
+  return (t([[/Edg/, 'Edge'], [/OPR|Opera/, 'Opera'], [/SamsungBrowser/, 'Samsung Internet'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]) || 'Navigateur')
+    + ' sur ' + (t([[/Android/, 'Android'], [/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Windows/, 'Windows'], [/Macintosh/, 'Mac'], [/Linux|CrOS/, 'ordinateur']]) || 'appareil inconnu');
+}
+// Une connexion IPv6 dispose de milliards d'adresses : on compte par réseau (/64).
+function reseau(ip) {
+  if (!ip.includes(':')) return ip;
+  const [g, d] = ip.split('::'), a = g ? g.split(':') : [], b = d ? d.split(':') : [];
+  return (d === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b]).slice(0, 4).join(':');
+}
 const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}) });
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
 
 async function session(req, env) {
-  const j = /(?:^|;\s*)gescom=([0-9a-f]{64})/.exec(req.headers.get('cookie') || '')?.[1];
+  const j = lire(req, 'gescom');
   if (!j) throw new Erreur(401, 'Connectez-vous.');
   const jeton = await sha(j);
-  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,s.fin,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
+  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
   if (!u) throw new Erreur(401, 'Connectez-vous.');
+  if ((u.vu || 0) < Date.now() - 36e5) await env.DB.prepare('UPDATE sessions SET vu=?,app=? WHERE jeton=?').bind(Date.now(), appareil(req), jeton).run();
   if (u.fin < Date.now() + DUREE - 7 * JOUR) { // prolonge la session d'un appareil utilisé
     await env.DB.prepare('UPDATE sessions SET fin=? WHERE jeton=?').bind(Date.now() + DUREE, jeton).run();
     u.cookie = cookie(j, DUREE / 1000);
   }
   return { ...u, jeton };
 }
-async function ouvrir(env, u, plus) {
-  const j = alea(32);
+async function ouvrir(req, env, u, plus) {
+  const j = alea(32), c = alea(32), t = Date.now(), ancien = lire(req, 'gescom_c'), avant = lire(req, 'gescom');
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM sessions WHERE fin<?').bind(Date.now()),
-    env.DB.prepare('INSERT INTO sessions(jeton,user_id,fin) VALUES(?,?,?)').bind(await sha(j), u.id, Date.now() + DUREE)]);
-  return json({ moi: moi(u), ...plus }, 200, { 'set-cookie': cookie(j, DUREE / 1000) });
+    env.DB.prepare('DELETE FROM sessions WHERE fin<? OR jeton=?').bind(t, avant ? await sha(avant) : ''), // ce navigateur remplace sa connexion d'avant
+    env.DB.prepare('DELETE FROM connus WHERE fin<? OR jeton=?').bind(t, ancien ? await sha(ancien) : ''),
+    env.DB.prepare('INSERT INTO connus(jeton,user_id,fin) VALUES(?,?,?)').bind(await sha(c), u.id, t + 365 * JOUR),
+    env.DB.prepare('INSERT INTO sessions(jeton,user_id,fin,app,cree,vu) VALUES(?,?,?,?,?,?)').bind(await sha(j), u.id, t + DUREE, appareil(req), t, t)]);
+  const rep = json({ moi: moi(u), ...plus }, 200, { 'set-cookie': cookie(j, DUREE / 1000) });
+  rep.headers.append('set-cookie', `gescom_c=${c}; Path=/api/connexion; HttpOnly; Secure; SameSite=Strict; Max-Age=${365 * 86400}`);
+  return rep;
 }
 // 8 essais ratés bloquent 15 minutes
-async function frein(env, cle) {
+async function frein(env, cle, max = 8) {
   const e = await env.DB.prepare('SELECT n FROM essais WHERE cle=? AND fin>?').bind(cle, Date.now()).first();
-  if (e?.n >= 8) throw new Erreur(429, 'Trop d’essais. Réessayez dans 15 minutes.');
+  if (e?.n >= max) throw new Erreur(429, 'Trop d’essais. Réessayez dans 15 minutes.');
 }
 const rate = (env, cle) => env.DB.batch([
   env.DB.prepare('DELETE FROM essais WHERE fin<=?').bind(Date.now()),
@@ -75,16 +93,19 @@ const R = {
     const { login, nom } = identite(b), s = await secret(b.cle);
     const u = await env.DB.prepare("INSERT INTO users(login,nom,role,sel,hash,cree) SELECT ?,?,'patron',?,?,? WHERE NOT EXISTS(SELECT 1 FROM users) RETURNING *").bind(login, nom, s.sel, s.hash, Date.now()).first();
     if (!u) throw new Erreur(409, 'L’application est déjà installée. Connectez-vous.');
-    return ouvrir(env, u);
+    return ouvrir(req, env, u);
   },
   async 'POST /api/connexion'(req, env, b, ip) {
-    const login = String(b.login || '').trim().toLowerCase().slice(0, 30), cle = login + '|' + ip;
+    const login = String(b.login || '').trim().toLowerCase().slice(0, 30), cle = login + '|' + ip, tous = 'compte|' + login;
     await frein(env, cle);
     const u = await env.DB.prepare(`SELECT *,${SEC} FROM users WHERE login=?`).bind(login).first();
+    // Attaque depuis plusieurs connexions : 40 erreurs en tout ferment le compte aux appareils inconnus.
+    const c = lire(req, 'gescom_c'), connu = c && u && await env.DB.prepare('SELECT 1 x FROM connus WHERE jeton=? AND user_id=? AND fin>?').bind(await sha(c), u.id, Date.now()).first();
+    if (!connu) await frein(env, tous, 40);
     const ok = await egal(await sha((u?.sel || '') + b.cle), u?.hash || 'x');
-    if (!u || !ok || !u.actif) { await rate(env, cle); throw new Erreur(403, 'Identifiant ou mot de passe incorrect.'); }
+    if (!u || !ok || !u.actif) { await rate(env, cle); if (!connu) await rate(env, tous); throw new Erreur(403, 'Identifiant ou mot de passe incorrect.'); }
     await env.DB.prepare('DELETE FROM essais WHERE cle=?').bind(cle).run();
-    return ouvrir(env, u);
+    return ouvrir(req, env, u);
   },
   async 'POST /api/deconnexion'(req, env) {
     const u = await session(req, env);
@@ -127,7 +148,7 @@ const R = {
       env.DB.prepare('UPDATE secours SET hash=?,cree=? WHERE user_id=? AND hash=?').bind(await empreinte(u.id, code), Date.now(), u.id, donne)]);
     if (!m.meta.changes) throw new Erreur(403, 'Identifiant ou code de secours incorrect.');
     await env.DB.prepare("DELETE FROM essais WHERE cle IN (?,?,?)").bind(f, login + '|' + ip, 'mdp|' + u.id).run();
-    return ouvrir(env, { ...u, sec: 1 }, { code });
+    return ouvrir(req, env, { ...u, sec: 1 }, { code });
   },
   async 'GET /api/equipe'(req, env) {
     await patron(req, env);
@@ -156,12 +177,14 @@ const R = {
   },
   async 'GET /api/appareils'(req, env) {
     const u = await session(req, env);
-    return json((await env.DB.prepare('SELECT COUNT(*) autres FROM sessions WHERE user_id=? AND jeton<>? AND fin>?').bind(u.id, u.jeton, Date.now()).first()));
+    const { results: l } = await env.DB.prepare('SELECT rowid id,app,cree,vu,jeton=? ici FROM sessions WHERE user_id=? AND fin>? ORDER BY ici DESC,vu DESC LIMIT 50').bind(u.jeton, u.id, Date.now()).all();
+    return json({ autres: l.filter(x => !x.ici).length, liste: l.map(x => ({ ...x, ici: !!x.ici })) });
   },
-  async 'POST /api/appareils'(req, env) { // ferme les autres sessions de ce compte
+  async 'POST /api/appareils'(req, env, b) { // ferme un appareil de ce compte (id), ou tous les autres
     const u = await session(req, env);
-    await env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND jeton<>?').bind(u.id, u.jeton).run();
-    return json({ autres: 0 });
+    if (b.id) await env.DB.prepare('DELETE FROM sessions WHERE rowid=? AND user_id=? AND jeton<>?').bind(Number(b.id) || 0, u.id, u.jeton).run();
+    else await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND jeton<>?').bind(u.id, u.jeton), env.DB.prepare('DELETE FROM connus WHERE user_id=?').bind(u.id)]);
+    return R['GET /api/appareils'](req, env);
   },
   // Remise à zéro. Les comptes et les réglages restent. "systeme/raz" prévient les autres appareils.
   async 'POST /api/raz'(req, env, b) {
@@ -235,7 +258,7 @@ export default {
         try { b = JSON.parse(await req.text()); } catch { throw new Erreur(400, 'Format incorrect.'); }
         if (!b || typeof b !== 'object') throw new Erreur(400, 'Format incorrect.');
       }
-      return await f(req, env, b, req.headers.get('cf-connecting-ip') || 'local');
+      return await f(req, env, b, reseau(req.headers.get('cf-connecting-ip') || 'local'));
     } catch (e) {
       if (e instanceof Erreur) return json({ erreur: e.message }, e.status);
       console.error(JSON.stringify({ route: url.pathname, erreur: String(e?.message || e) }));
