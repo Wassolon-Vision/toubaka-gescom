@@ -27,7 +27,11 @@ function reseau(ip) {
   const [g, d] = ip.split('::'), a = g ? g.split(':') : [], b = d ? d.split(':') : [];
   return (d === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b]).slice(0, 4).join(':');
 }
-const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true } : {}) });
+// Une table par boutique
+const TABLES = { tbk: 'objets', creme: 'objets_creme' }, TOUTES = Object.keys(TABLES);
+const acces = u => (u.role === 'patron' ? TOUTES : TOUTES.filter(b => String(u.acces || 'tbk').split(',').includes(b)));
+const choix = a => { const l = TOUTES.filter(b => Array.isArray(a) && a.includes(b)); if (!l.length) throw new Erreur(400, 'Choisissez une boutique.'); return l.join(','); };
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, acc: acces(u), ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true } : {}) });
 // Le client utilise déjà l'application : un patron (pas le développeur) s'est connecté.
 const VENU = '(EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id) OR EXISTS(SELECT 1 FROM connus c WHERE c.user_id=users.id))';
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
@@ -36,7 +40,7 @@ async function session(req, env) {
   const j = lire(req, 'gescom');
   if (!j) throw new Erreur(401, 'Connectez-vous.');
   const jeton = await sha(j);
-  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,dev,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
+  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,dev,acces,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
   if (!u) throw new Erreur(401, 'Connectez-vous.');
   if ((u.vu || 0) < Date.now() - 36e5) await env.DB.prepare('UPDATE sessions SET vu=?,app=? WHERE jeton=?').bind(Date.now(), appareil(req), jeton).run();
   if (u.fin < Date.now() + DUREE - 7 * JOUR) { // prolonge la session d'un appareil utilisé
@@ -154,7 +158,7 @@ const R = {
   },
   async 'GET /api/equipe'(req, env) {
     await patron(req, env);
-    return json({ equipe: (await env.DB.prepare(`SELECT id,nom,login,role,dev,actif,${VENU} venu FROM users ORDER BY id`).all()).results });
+    return json({ equipe: (await env.DB.prepare(`SELECT id,nom,login,role,dev,acces,actif,${VENU} venu FROM users ORDER BY id`).all()).results });
   },
   async 'POST /api/equipe'(req, env, b) {
     const p = await patron(req, env);
@@ -162,7 +166,7 @@ const R = {
     if (p.dev && b.role === 'patron' && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le patron utilise déjà l’application. Lui seul peut créer un autre patron.');
     if (b.action === 'ajouter') {
       const { login, nom } = identite(b), s = await secret(b.cle), [role, dev] = rang(b.role);
-      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,sel,hash,cree) VALUES(?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, s.sel, s.hash, Date.now()).run();
+      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,acces,sel,hash,cree) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, b.acces ? choix(b.acces) : 'tbk', s.sel, s.hash, Date.now()).run();
       if (!r.meta.changes) throw new Erreur(409, 'Cet identifiant existe déjà.');
     } else {
       const id = Number(b.id);
@@ -174,7 +178,7 @@ const R = {
       else if (b.action === 'modifier') {
         const nom = String(b.nom || '').trim().slice(0, 60);
         if (!nom) throw new Erreur(400, 'Entrez le nom.');
-        const maj = env.DB.prepare('UPDATE users SET nom=?,role=?,dev=? WHERE id=?').bind(nom, ...rang(b.role), id);
+        const maj = env.DB.prepare('UPDATE users SET nom=?,role=?,dev=?,acces=COALESCE(?,acces) WHERE id=?').bind(nom, ...rang(b.role), b.acces ? choix(b.acces) : null, id);
         await env.DB.batch(rang(b.role)[0] === 'patron' ? [maj] : [maj, oubli]);
       } else throw new Erreur(400, 'Action inconnue.');
     }
@@ -199,18 +203,23 @@ const R = {
     await frein(env, f);
     const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
     if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
-    const raz = Date.now();
+    const raz = Date.now(), T = TABLES[TOUTES.includes(b.b) ? b.b : 'tbk'];
     await env.DB.batch([
-      env.DB.prepare(b.quoi === 'ops' ? "DELETE FROM objets WHERE path LIKE 'ops/%'" : "DELETE FROM objets WHERE path<>'reglages/boutique'"),
-      env.DB.prepare("INSERT OR REPLACE INTO objets(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)").bind(String(raz), u.id, raz)]);
+      env.DB.prepare(b.quoi === 'ops' ? `DELETE FROM ${T} WHERE path LIKE 'ops/%'` : `DELETE FROM ${T} WHERE path<>'reglages/boutique'`),
+      env.DB.prepare(`INSERT OR REPLACE INTO ${T}(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)`).bind(String(raz), u.id, raz)]);
     return json({ raz });
   },
   // Envoie les changements de l'appareil, puis renvoie ce qu'il ne connaît pas encore.
   async 'POST /api/sync'(req, env, b) {
     const u = await session(req, env), chef = u.role === 'patron' && !u.dev, refus = {}, envoi = Object.entries(b.envoi || {});
     if (envoi.length > LOT) throw new Erreur(413, 'Trop de données en une fois.');
+    // Une ancienne version de l'application n'envoie pas la boutique : c'est TOUBAKA.
+    const bout = b.b === undefined ? 'tbk' : String(b.b), ou = acces(u);
+    if (!TOUTES.includes(bout)) throw new Erreur(400, 'Boutique inconnue.');
+    if (!ou.includes(bout)) return json({ autre: ou[0], moi: moi(u) });
+    const T = TABLES[bout];
     // Un appareil qui n'a pas vu la remise à zéro doit d'abord vider sa copie.
-    const raz = Number((await env.DB.prepare("SELECT data FROM objets WHERE path='systeme/raz'").first())?.data || 0);
+    const raz = Number((await env.DB.prepare(`SELECT data FROM ${T} WHERE path='systeme/raz'`).first())?.data || 0);
     if (raz && b.raz === undefined) throw new Erreur(409, 'Mettez l’application à jour.');
     if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi(u) });
     if (envoi.length) {
@@ -218,7 +227,7 @@ const R = {
       if (!chef) { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
         for (const [p, d] of envoi) { if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (d?.k === 'a') lire.add('ops/' + d.ref); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
-        const { results } = await env.DB.prepare('SELECT path,data FROM objets WHERE path IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...lire])).all();
+        const { results } = await env.DB.prepare(`SELECT path,data FROM ${T} WHERE path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...lire])).all();
         for (const [p, d] of envoi) if (p.startsWith('ops/')) anciens[p] = d;
         for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
       }
@@ -228,7 +237,7 @@ const R = {
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
-      const ins = (mot, fin, l) => env.DB.prepare(`INSERT ${mot} INTO objets(path,data,pub,par,recu) SELECT value->>'path',value->>'data',value->>'pub',?,? FROM json_each(?) WHERE true ${fin}`).bind(u.id, Date.now(), JSON.stringify(l));
+      const ins = (mot, fin, l) => env.DB.prepare(`INSERT ${mot} INTO ${T}(path,data,pub,par,recu) SELECT value->>'path',value->>'data',value->>'pub',?,? FROM json_each(?) WHERE true ${fin}`).bind(u.id, Date.now(), JSON.stringify(l));
       const lot = [];
       if (docs.length) lot.push(ins('OR REPLACE', '', docs));
       if (ops.length) lot.push(ins('', 'ON CONFLICT(path) DO NOTHING', ops));
@@ -237,8 +246,8 @@ const R = {
     // Une ancienne version de l'application (sans v) ne connaît pas les employés.
     const depuis = Math.max(0, Number(b.depuis) || 0), col = chef ? 'data' : 'pub';
     const [mx, rs] = await env.DB.batch([
-      env.DB.prepare('SELECT COALESCE(MAX(n),0) m FROM objets'),
-      env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz'${b.v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
+      env.DB.prepare(`SELECT COALESCE(MAX(n),0) m FROM ${T}`),
+      env.DB.prepare(`SELECT n,path,${col} d FROM ${T} WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz'${b.v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.
     return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,

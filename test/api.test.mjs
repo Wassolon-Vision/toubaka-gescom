@@ -208,3 +208,23 @@ test('développeur : aucun prix d’achat reçu, ni effacé', async () => {
   const o = (await S(A)).objets; assert.deepEqual([o['produits/z1'].pa, o['produits/z1'].nom, o['produits/z2'].pa, o['ops/zp'].pa, o['ops/zv'].l[0].pa], [7311, 'Lampe LED', 0, 7311, 7311]); assert.ok(o['ops/zx']);
   assert.equal((await S(D, { 'ops/zy': { k: 'a', t, ref: 'zv' } })).refus['ops/zy'], undefined, 'vente déjà en ligne');
 });
+test('deux boutiques : données séparées et accès du vendeur', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8');
+  const S = (ck, b, envoi, raz) => req('sync', { v: 2, depuis: 0, raz, b, envoi }, ck).then(r => r.j);
+  const rt = (await S(A, 'tbk', {}, 0)).vider ?? 0, avant = Object.keys((await S(A, 'tbk', {}, rt)).objets).length;
+  let r = await S(A, 'creme', { 'produits/lait': { nom: 'Lait', pa: 6111, pv: 8000 }, 'ops/li': { k: 'm', t, p: 'lait', ty: 'init', q: 9, pa: 6111 } }, 0);
+  assert.deepEqual(r.moi.acc, ['tbk', 'creme']); assert.ok(r.objets['produits/lait']);
+  r = await S(A, 'tbk', {}, rt); assert.equal(Object.keys(r.objets).length, avant); assert.ok(!r.objets['produits/lait']);
+  assert.equal(Object.keys((await S(A, undefined, {}, rt)).objets).length, avant, 'ancienne version = TOUBAKA');
+  const aj = (login, acces) => req('equipe', { action: 'ajouter', nom: login, login, role: 'vendeur', cle: cle('7'), acces }, A);
+  assert.equal((await aj('fatou', ['creme'])).s, 200); assert.equal((await aj('nene', ['x'])).s, 400); assert.equal((await aj('nene')).s, 200);
+  const F = await con('fatou', '7'), N = await con('nene', '7');
+  r = await S(F, 'creme', { 'ops/lv': { k: 'v', t, n: 'x', m: 'esp', l: [{ p: 'lait', nm: 'Lait', q: 1, pv: 8000, pa: 0 }] } }, 0);
+  assert.deepEqual([r.moi.acc, r.refus], [['creme'], {}]); assert.ok(!/6111/.test(JSON.stringify(r.objets)));
+  assert.equal((await S(A, 'creme', {}, 0)).objets['ops/lv'].l[0].pa, 6111);
+  for (const [ck, b, ou] of [[F, 'tbk', 'creme'], [F, undefined, 'creme'], [N, 'creme', 'tbk']]) { r = await S(ck, b, { 'clients/pirate': { nom: 'Pirate' } }, b === 'creme' ? 0 : rt); assert.equal(r.autre, ou); assert.equal(r.objets, undefined); }
+  assert.ok(!(await S(A, 'tbk', {}, rt)).objets['clients/pirate'] && !(await S(A, 'creme', {}, 0)).objets['clients/pirate']);
+  assert.equal((await req('sync', { v: 2, depuis: 0, raz: 0, b: 'users' }, A)).s, 400);
+  assert.equal((await req('raz', { quoi: 'tout', cle: cle('8'), b: 'creme' }, A)).s, 200);
+  assert.ok((await S(A, 'creme', {}, 0)).vider > 0); assert.equal(Object.keys((await S(A, 'tbk', {}, rt)).objets).length, avant, 'TOUBAKA intacte');
+});
