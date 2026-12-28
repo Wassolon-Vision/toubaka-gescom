@@ -205,9 +205,38 @@ const R = {
     if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
     const raz = Date.now(), T = TABLES[TOUTES.includes(b.b) ? b.b : 'tbk'];
     await env.DB.batch([
-      env.DB.prepare(b.quoi === 'ops' ? `DELETE FROM ${T} WHERE path LIKE 'ops/%'` : `DELETE FROM ${T} WHERE path<>'reglages/boutique'`),
+      env.DB.prepare(b.quoi === 'ops' ? `DELETE FROM ${T} WHERE path LIKE 'ops/%'` : `DELETE FROM ${T} WHERE path<>'reglages/boutique' AND path NOT LIKE 'notes/%'`),
       env.DB.prepare(`INSERT OR REPLACE INTO ${T}(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)`).bind(String(raz), u.id, raz)]);
     return json({ raz });
+  },
+  /* Assistant commercial. Un vendeur (ou le développeur) écrit au patron et ne voit que sa conversation.
+     Le patron choisit la personne (avec), ou écrit à tous les vendeurs (tous). Sans avec : liste des conversations. */
+  async 'POST /api/messages'(req, env, b) {
+    const u = await session(req, env), pat = estPatron(u), t = Date.now();
+    let avec = u.id;
+    if (pat) {
+      avec = Number(b.avec) || 0;
+      if (avec && !(await env.DB.prepare(`SELECT 1 x FROM users WHERE id=? AND ${CONTACT}`).bind(avec).first())) throw new Erreur(404, 'Personne inconnue.');
+    }
+    if (b.tx !== undefined) {
+      const tx = String(b.tx).trim(), cid = String(b.cid || '');
+      if (!tx) throw new Erreur(400, 'Écrivez un message.');
+      if (tx.length > 1500) throw new Erreur(400, 'Message trop long.');
+      if (!/^[A-Za-z0-9_-]{6,40}$/.test(cid)) throw new Erreur(400, 'Message incorrect.');
+      if ((await env.DB.prepare('SELECT COUNT(DISTINCT t) n FROM messages WHERE de=? AND t>?').bind(u.id, t - 6e4).first()).n >= 30) throw new Erreur(429, 'Trop de messages. Attendez une minute.');
+      const ins = `INSERT INTO messages(cid,avec,de,nom,pat,tx,t) SELECT ?1||':'||id,id,?2,?3,?4,?5,?6 FROM users WHERE `;
+      if (pat && b.tous) await env.DB.prepare(ins + "role='vendeur' AND actif=1 ON CONFLICT(cid) DO NOTHING").bind(cid, u.id, u.nom, 1, tx, t).run();
+      else if (avec) await env.DB.prepare(ins + 'id=?7 ON CONFLICT(cid) DO NOTHING').bind(u.id + '-' + cid, u.id, u.nom, pat ? 1 : 0, tx, t, avec).run();
+      else throw new Erreur(400, 'Choisissez une personne.');
+    }
+    if (!avec) {
+      const { results } = await env.DB.prepare(`SELECT u.id,u.nom,u.role,u.dev,u.acces,u.actif,m.tx,m.t,m.pat,(SELECT COUNT(*) FROM messages x WHERE x.avec=u.id AND x.pat=0 AND x.lu=0) nl
+        FROM (SELECT * FROM users WHERE ${CONTACT}) u LEFT JOIN messages m ON m.id=(SELECT MAX(id) FROM messages y WHERE y.avec=u.id) WHERE u.actif=1 OR m.id IS NOT NULL ORDER BY m.id IS NULL, m.id DESC, u.nom`).all();
+      return json({ contacts: results });
+    }
+    const l = (await env.DB.prepare('SELECT id,de,nom,pat,tx,t,lu FROM messages WHERE avec=? ORDER BY id DESC LIMIT 200').bind(avec).all()).results.reverse();
+    if (l.some(m => !m.lu && !!m.pat !== pat)) await env.DB.prepare('UPDATE messages SET lu=1 WHERE avec=? AND pat=? AND lu=0 AND id<=?').bind(avec, pat ? 0 : 1, l.at(-1).id).run();
+    return json({ messages: l, msg: (await nonLus(env, u, pat).first()).n });
   },
   // Envoie les changements de l'appareil, puis renvoie ce qu'il ne connaît pas encore.
   async 'POST /api/sync'(req, env, b) {
@@ -238,6 +267,11 @@ const R = {
         const { data, pub } = preparer(path, d, qui, { anciens, couts, prix, reglages });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
+      const notes = docs.filter(d => d.path.startsWith('notes/')).map(d => d.path);
+      if (notes.length) { // personne n'écrit dans le bloc-notes d'un autre
+        const { results } = await env.DB.prepare(`SELECT path FROM ${T} WHERE par<>? AND path IN (SELECT value FROM json_each(?))`).bind(u.id, JSON.stringify(notes)).all();
+        for (const { path } of results) { refus[path] = 'Cette note appartient à une autre personne.'; docs.splice(docs.findIndex(d => d.path === path), 1); }
+      }
       // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
       const ins = (mot, fin, l) => env.DB.prepare(`INSERT ${mot} INTO ${T}(path,data,pub,par,recu) SELECT value->>'path',value->>'data',value->>'pub',?,? FROM json_each(?) WHERE true ${fin}`).bind(u.id, Date.now(), JSON.stringify(l));
       const lot = [];
@@ -245,17 +279,25 @@ const R = {
       if (ops.length) lot.push(ins('', 'ON CONFLICT(path) DO NOTHING', ops));
       if (lot.length) await env.DB.batch(lot);
     }
-    // Une ancienne version de l'application (sans v) ne connaît pas les employés.
+    // Une ancienne version de l'application ne connaît pas les employés (v2), les finances ni les notes (v3).
     const depuis = Math.max(0, Number(b.depuis) || 0), col = chef ? 'data' : 'pub';
-    const [mx, rs] = await env.DB.batch([
+    const v = Number(b.v) || 0, pat = estPatron(u);
+    const [mx, rs, nl] = await env.DB.batch([
       env.DB.prepare(`SELECT COALESCE(MAX(n),0) m FROM ${T}`),
-      env.DB.prepare(`SELECT n,path,${col} d FROM ${T} WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz'${b.v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);
+      env.DB.prepare(`SELECT n,path,CASE WHEN path LIKE 'notes/%' THEN data ELSE ${col} END d FROM ${T} WHERE n>? AND (CASE WHEN path LIKE 'notes/%' THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
+      nonLus(env, u, pat)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.
-    return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,
+    return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"msg":${nl.results[0].n},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,
       200, u.cookie ? { 'set-cookie': u.cookie } : {});
   },
 };
+const estPatron = u => u.role === 'patron' && !u.dev;
+// Une personne qui a une conversation avec le patron : vendeur ou développeur
+const CONTACT = "NOT (role='patron' AND dev=0)";
+const nonLus = (env, u, pat) => pat
+  ? env.DB.prepare(`SELECT COUNT(*) n FROM messages WHERE lu=0 AND pat=0 AND avec IN (SELECT id FROM users WHERE ${CONTACT})`)
+  : env.DB.prepare('SELECT COUNT(*) n FROM messages WHERE lu=0 AND pat=1 AND avec=?').bind(u.id);
 const rang = r => r === 'dev' ? ['patron', 1] : [r === 'patron' ? 'patron' : 'vendeur', 0];
 async function patron(req, env) {
   const u = await session(req, env);

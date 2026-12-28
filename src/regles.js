@@ -37,6 +37,20 @@ const DOCS = {
     if (d.fin) { exige(MOIS.test(d.fin), 'Mois incorrect'); o.fin = d.fin; }
     return o;
   },
+  // Finances du patron. mt = montant du prêt, cotisation, objectif d'épargne ou limite du budget par mois.
+  fin: d => {
+    const o = { ty: d.ty, nom: txt(d.nom, 60).trim(), mt: nb(d.mt ?? 0) };
+    exige(['pret', 'tontine', 'epargne', 'budget'].includes(o.ty) && o.nom && o.mt >= 0 && (o.mt > 0 || o.ty === 'epargne'), 'Finances : fiche incomplète');
+    if (o.ty === 'pret') { o.tot = nb(d.tot); exige(o.tot >= o.mt, 'Total à rembourser incorrect'); if (DATE.test(d.ech)) o.ech = d.ech; }
+    if (o.ty === 'tontine') { o.fr = d.fr; o.nb = nb(d.nb); o.deb = d.deb; exige(['j', 's', 'm'].includes(o.fr) && Number.isInteger(o.nb) && o.nb > 0 && o.nb <= 1000 && DATE.test(o.deb), 'Tontine incorrecte'); }
+    return o;
+  },
+  // Bloc-notes : privé, seul son auteur le reçoit (voir la lecture dans index.js).
+  notes: d => {
+    const o = { ti: txt(d.ti, 80).trim(), tx: txt(d.tx, 5000), t: nb(d.t) };
+    exige(o.t > 0 && (o.ti || o.tx.trim() || d.arch === true), 'Note vide');
+    return o;
+  },
   reglages: d => {
     const o = { nom: txt(d.nom, 80), tel: txt(d.tel, 60), adr: txt(d.adr, 120), taux: nb(d.taux ?? 0) };
     exige(o.taux >= 0 && o.taux <= 100, 'Pourcentage incorrect');
@@ -48,6 +62,7 @@ const DOCS = {
     return o;
   },
 };
+const DATE = /^\d{4}-\d\d-\d\d$/;
 const compte = v => (v === 'mm' ? 'mm' : 'esp');
 const OPS = {
   v: d => {
@@ -110,6 +125,12 @@ const OPS = {
     exige(['apport', 'retrait', 'ecart', 'transf'].includes(d.ty) && !Number.isNaN(o.mt), 'Mouvement de caisse incorrect');
     return o;
   },
+  // Mouvement de Finances : mt > 0 l'argent arrive, mt < 0 il part. cp = hors : la caisse ne change pas.
+  f: d => {
+    const o = { i: d.i, mt: nb(d.mt), cp: d.cp === 'hors' ? 'hors' : compte(d.cp), note: txt(d.note) };
+    exige(idOk(d.i) && !Number.isNaN(o.mt) && o.mt !== 0, 'Mouvement incorrect');
+    return o;
+  },
   a: d => { exige(idOk(d.ref), 'Annulation incorrecte'); return { ref: d.ref }; },
 };
 function salaire(d, o) {
@@ -151,18 +172,18 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     return { data: o, pub: vueVendeur(o) };
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
-  if (!chef) exige(c === 'clients' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au patron');
+  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au patron');
   const ancien = anciens[path];
   const o = DOCS[c](d);
   if (dev && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
-  if (!patron) { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
+  if (!patron && c === 'clients') { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
     o.pl = (ancien ? ancien.pl : reglages.pl) || 0; delete o.arch; delete o.par;
     if (ancien?.par) o.par = ancien.par;
     if (ancien?.arch) o.arch = true;
   }
   let pub = o;
-  if (c === 'fourn' || c === 'emp') pub = null;
+  if (c === 'fourn' || c === 'emp' || c === 'fin' || c === 'notes') pub = null;
   if (c === 'produits') { pub = { ...o }; delete pub.pa; }
   return { data: o, pub };
 }

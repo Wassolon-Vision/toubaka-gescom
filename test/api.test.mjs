@@ -237,3 +237,33 @@ test('développeur : tout voir à la Crémerie, pas à TOUBAKA', async () => {
   r = await S(F, 'creme', { 'ops/cf': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(r.refus['ops/cf']); assert.ok(!/53123/.test(JSON.stringify(r.objets)));
   r = await S(D, 'tbk', { 'ops/tz': { k: 'd', t, cat: 'x', mt: 5 } }); assert.ok(r.refus['ops/tz']); assert.ok(!/7311|4242|"pa"/.test(JSON.stringify(r.objets)));
 });
+test('finances : patron seulement', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi, v = 3) => { let r = (await req('sync', { v, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  let r = await S(A, { 'fin/p1': { ty: 'pret', nom: 'Banque', mt: 1000, tot: 961234 }, 'fin/x': { ty: 'pret', nom: 'B', mt: 5, tot: 1 }, 'ops/fx1': { k: 'f', t, i: 'p1', mt: -961111, cp: 'hors' } });
+  assert.deepEqual(Object.keys(r.refus), ['fin/x']); assert.equal(r.objets['fin/p1'].tot, 961234); assert.equal(r.objets['ops/fx1'].cp, 'hors');
+  assert.ok(!(await S(A, {}, 2)).objets['fin/p1'], 'ancienne version');
+  for (const ck of [D, F]) { r = await S(ck, { 'fin/z': { ty: 'epargne', nom: 'E' }, 'ops/fz': { k: 'f', t, i: 'p1', mt: 5 } }); assert.equal(Object.keys(r.refus).length, 2); assert.ok(!/9612|9611/.test(JSON.stringify(r.objets))); }
+  // bloc-notes : privé, même pour le patron
+  await S(F, { 'notes/n1': { ti: 'Secret', tx: 'note de Fatou', t } });
+  assert.equal((await S(F, {})).objets['notes/n1'].ti, 'Secret');
+  for (const ck of [A, D]) { r = await S(ck, { 'notes/n1': { ti: 'Vol', tx: 'x', t } }); assert.ok(r.refus['notes/n1']); assert.ok(!r.objets['notes/n1']); }
+  assert.equal((await S(F, {})).objets['notes/n1'].tx, 'note de Fatou');
+  assert.equal((await S(F, { 'notes/n1': { ti: '', tx: '', t, arch: true } })).objets['notes/n1'].arch, true);
+});
+test('assistant : chacun sa conversation avec le patron', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7'), M = (ck, b) => req('messages', b, ck);
+  assert.equal((await req('messages', {})).s, 401);
+  assert.equal((await M(F, { tx: ' ', cid: 'aaaaaa' })).s, 400);
+  for (let i = 0; i < 2; i++) assert.equal((await M(F, { tx: 'Prix du four ?', cid: 'aaaaaa' })).s, 200);
+  await M(D, { tx: 'Mise à jour prête', cid: 'aaaaaa' });
+  const sy = async ck => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0 }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider }, ck)).j; return r.msg; };
+  assert.equal(await sy(A), 2);
+  const c = (await M(A, {})).j.contacts, f = c.find(x => x.tx === 'Prix du four ?'); assert.equal(f.nl, 1);
+  let r = (await M(A, { avec: f.id })).j; assert.equal(r.messages.length, 1, 'pas de doublon'); assert.equal(r.msg, 1);
+  await M(A, { avec: f.id, tx: '800 000', cid: 'bbbbbb' }); assert.equal(await sy(F), 1);
+  r = (await M(F, { avec: 1 })).j; assert.deepEqual(r.messages.map(m => m.tx), ['Prix du four ?', '800 000']); assert.equal(await sy(F), 0);
+  assert.ok(!/four/.test(JSON.stringify((await M(D, { avec: f.id })).j)), 'le développeur ne lit pas les vendeurs');
+  assert.equal((await M(A, { tous: 1, tx: 'Réunion à 8 h', cid: 'cccccc' })).s, 200); assert.equal(await sy(F), 1); assert.equal(await sy(D), 0);
+  await M(F, { tous: 1, tx: 'coucou', cid: 'dddddd' }); assert.ok(!/coucou/.test(JSON.stringify((await M(D, {})).j)));
+});
