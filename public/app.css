@@ -89,3 +89,8 @@ label.coche{font-size:inherit;font-weight:400;align-items:flex-start;cursor:poin
 .cam{position:relative;border-radius:12px;overflow:hidden;background:#0b1235;aspect-ratio:4/3}.cam video{width:100%;height:100%;object-fit:cover;display:block}.cam::after{content:"";position:absolute;inset:28% 10%;border:3px solid #fd4b01;border-radius:10px}
 #papier{display:none}@media print{html{zoom:1!important}html,body{background:#fff!important;margin:0!important;padding:0!important}body>*{display:none!important}body>#papier{display:block!important}#papier img{display:block;margin:0}}
 .pin{text-align:center;font-size:24px;letter-spacing:.3em}
+/* Boutons du haut avec leur nom ; menu de l'ordinateur toujours entier, même sur un petit écran */
+.hb span{font-size:12px;line-height:1.1;font-weight:600}.hb:has(span){width:auto;min-width:48px;padding:5px 3px;gap:1px}header.top{padding-right:5px}
+body:not(.dehors) header.top{background:linear-gradient(100deg,var(--blue) 0 calc(100% - 128px),var(--or) calc(100% - 127.5px))}
+@media(min-width:900px){nav{overflow-y:auto}}@media(min-width:900px) and (max-height:760px){nav{padding-top:6px}nav button{padding:7px 18px}}
+@media(max-width:359px){header.top img{display:none}}
