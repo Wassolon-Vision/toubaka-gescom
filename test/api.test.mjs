@@ -170,3 +170,15 @@ test('attaque depuis plusieurs connexions : compte fermé, sauf aux appareils co
   assert.equal((await c('sira', '5', '203.0.113.9', connu)).s, 200, 'appareil connu accepté');
   for (let i = 0; i < 8; i++) await c('ipv6', 'f', '2001:db8:1:2::' + i); assert.equal((await c('ipv6', 'f', '2001:db8:1:2:9::1')).s, 429, 'même réseau IPv6');
 });
+test('développeur : accès complet, sans pouvoir sur le patron livré', async () => {
+  const con = (login, k) => req('connexion', { login, cle: cle(k) }), A = (await con('patron', '2')).ck;
+  await req('equipe', { action: 'ajouter', nom: 'Dev', login: 'devel', role: 'dev', cle: cle('7') }, A);
+  const l = (await req('equipe', { action: 'ajouter', nom: 'Client', login: 'client', role: 'patron', cle: cle('8') }, A)).j.equipe, id = x => l.find(u => u.login === x).id;
+  assert.equal(l.find(u => u.login === 'devel').dev, 1); assert.equal(l.find(u => u.login === 'client').venu, 0); assert.ok(!JSON.stringify(l).includes('hash'));
+  const d = await con('devel', '7'), D = d.ck; assert.equal(d.j.moi.dev, true); assert.equal(d.j.moi.role, 'patron');
+  assert.equal((await req('equipe', { action: 'modifier', id: id('client'), nom: 'Client 2', role: 'patron' }, D)).s, 200, 'avant la première connexion');
+  const c = await con('client', '8'), C = c.ck; assert.ok(!('dev' in c.j.moi));
+  for (const b of [{ action: 'actif', actif: false }, { action: 'modifier', nom: 'X', role: 'vendeur' }]) assert.equal((await req('equipe', { ...b, id: id('client') }, D)).s, 403);
+  assert.equal((await req('raz', { quoi: 'tout', cle: cle('7') }, D)).s, 403); assert.equal((await req('equipe', null, C)).s, 200);
+  assert.equal((await req('equipe', { action: 'actif', id: id('devel'), actif: false }, C)).s, 200); assert.equal((await req('equipe', null, D)).s, 401, 'le patron retire l’accès');
+});

@@ -27,14 +27,16 @@ function reseau(ip) {
   const [g, d] = ip.split('::'), a = g ? g.split(':') : [], b = d ? d.split(':') : [];
   return (d === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b]).slice(0, 4).join(':');
 }
-const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}) });
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true } : {}) });
+// Le client utilise déjà l'application : un patron (pas le développeur) s'est connecté.
+const VENU = '(EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id) OR EXISTS(SELECT 1 FROM connus c WHERE c.user_id=users.id))';
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
 
 async function session(req, env) {
   const j = lire(req, 'gescom');
   if (!j) throw new Erreur(401, 'Connectez-vous.');
   const jeton = await sha(j);
-  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
+  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,dev,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
   if (!u) throw new Erreur(401, 'Connectez-vous.');
   if ((u.vu || 0) < Date.now() - 36e5) await env.DB.prepare('UPDATE sessions SET vu=?,app=? WHERE jeton=?').bind(Date.now(), appareil(req), jeton).run();
   if (u.fin < Date.now() + DUREE - 7 * JOUR) { // prolonge la session d'un appareil utilisé
@@ -152,25 +154,26 @@ const R = {
   },
   async 'GET /api/equipe'(req, env) {
     await patron(req, env);
-    return json({ equipe: (await env.DB.prepare('SELECT id,nom,login,role,actif FROM users ORDER BY id').all()).results });
+    return json({ equipe: (await env.DB.prepare(`SELECT id,nom,login,role,dev,actif,${VENU} venu FROM users ORDER BY id`).all()).results });
   },
   async 'POST /api/equipe'(req, env, b) {
     const p = await patron(req, env);
     if (b.action === 'ajouter') {
-      const { login, nom } = identite(b), s = await secret(b.cle), role = b.role === 'patron' ? 'patron' : 'vendeur';
-      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,sel,hash,cree) VALUES(?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, s.sel, s.hash, Date.now()).run();
+      const { login, nom } = identite(b), s = await secret(b.cle), [role, dev] = rang(b.role);
+      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,sel,hash,cree) VALUES(?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, s.sel, s.hash, Date.now()).run();
       if (!r.meta.changes) throw new Erreur(409, 'Cet identifiant existe déjà.');
     } else {
       const id = Number(b.id);
       if (id === p.id) throw new Erreur(400, 'Modifiez votre propre compte dans « Mon compte ».');
+      if (p.dev && b.action !== 'motdepasse' && await env.DB.prepare(`SELECT 1 x FROM users WHERE id=? AND role='patron' AND dev=0 AND ${VENU}`).bind(id).first()) throw new Erreur(403, 'Le développeur ne peut pas modifier ni bloquer le patron.');
       const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id), oubli = env.DB.prepare('DELETE FROM secours WHERE user_id=?').bind(id);
       if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme, oubli]); }
       else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme, oubli]);
       else if (b.action === 'modifier') {
         const nom = String(b.nom || '').trim().slice(0, 60);
         if (!nom) throw new Erreur(400, 'Entrez le nom.');
-        const maj = env.DB.prepare('UPDATE users SET nom=?,role=? WHERE id=?').bind(nom, b.role === 'patron' ? 'patron' : 'vendeur', id);
-        await env.DB.batch(b.role === 'patron' ? [maj] : [maj, oubli]);
+        const maj = env.DB.prepare('UPDATE users SET nom=?,role=?,dev=? WHERE id=?').bind(nom, ...rang(b.role), id);
+        await env.DB.batch(rang(b.role)[0] === 'patron' ? [maj] : [maj, oubli]);
       } else throw new Erreur(400, 'Action inconnue.');
     }
     return R['GET /api/equipe'](req, env);
@@ -189,6 +192,7 @@ const R = {
   // Remise à zéro. Les comptes et les réglages restent. "systeme/raz" prévient les autres appareils.
   async 'POST /api/raz'(req, env, b) {
     const u = await patron(req, env), f = 'mdp|' + u.id;
+    if (u.dev && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le patron utilise déjà l’application. Lui seul peut effacer les données.');
     if (!['ops', 'tout'].includes(b.quoi)) throw new Erreur(400, 'Choisissez ce qu’il faut effacer.');
     await frein(env, f);
     const x = await env.DB.prepare('SELECT sel,hash FROM users WHERE id=?').bind(u.id).first();
@@ -238,6 +242,7 @@ const R = {
       200, u.cookie ? { 'set-cookie': u.cookie } : {});
   },
 };
+const rang = r => r === 'dev' ? ['patron', 1] : [r === 'patron' ? 'patron' : 'vendeur', 0];
 async function patron(req, env) {
   const u = await session(req, env);
   if (u.role !== 'patron') throw new Erreur(403, 'Réservé au patron.');
