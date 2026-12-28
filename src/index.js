@@ -27,7 +27,7 @@ function reseau(ip) {
   const [g, d] = ip.split('::'), a = g ? g.split(':') : [], b = d ? d.split(':') : [];
   return (d === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b]).slice(0, 4).join(':');
 }
-const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true } : {}) });
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true } : {}) });
 // Le client utilise déjà l'application : un patron (pas le développeur) s'est connecté.
 const VENU = '(EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id) OR EXISTS(SELECT 1 FROM connus c WHERE c.user_id=users.id))';
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
@@ -158,6 +158,8 @@ const R = {
   },
   async 'POST /api/equipe'(req, env, b) {
     const p = await patron(req, env);
+    // Après la livraison, le développeur ne peut pas se donner un accès de patron.
+    if (p.dev && b.role === 'patron' && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le patron utilise déjà l’application. Lui seul peut créer un autre patron.');
     if (b.action === 'ajouter') {
       const { login, nom } = identite(b), s = await secret(b.cle), [role, dev] = rang(b.role);
       const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,sel,hash,cree) VALUES(?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, s.sel, s.hash, Date.now()).run();
@@ -165,7 +167,7 @@ const R = {
     } else {
       const id = Number(b.id);
       if (id === p.id) throw new Erreur(400, 'Modifiez votre propre compte dans « Mon compte ».');
-      if (p.dev && b.action !== 'motdepasse' && await env.DB.prepare(`SELECT 1 x FROM users WHERE id=? AND role='patron' AND dev=0 AND ${VENU}`).bind(id).first()) throw new Erreur(403, 'Le développeur ne peut pas modifier ni bloquer le patron.');
+      if (p.dev && await env.DB.prepare(`SELECT 1 x FROM users WHERE id=? AND role='patron' AND dev=0 AND ${VENU}`).bind(id).first()) throw new Erreur(403, 'Le développeur ne peut pas modifier ni bloquer le patron.');
       const ferme = env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id), oubli = env.DB.prepare('DELETE FROM secours WHERE user_id=?').bind(id);
       if (b.action === 'motdepasse') { const s = await secret(b.cle); await env.DB.batch([env.DB.prepare('UPDATE users SET sel=?,hash=? WHERE id=?').bind(s.sel, s.hash, id), ferme, oubli]); }
       else if (b.action === 'actif') await env.DB.batch([env.DB.prepare('UPDATE users SET actif=? WHERE id=?').bind(b.actif ? 1 : 0, id), ferme, oubli]);
@@ -205,7 +207,7 @@ const R = {
   },
   // Envoie les changements de l'appareil, puis renvoie ce qu'il ne connaît pas encore.
   async 'POST /api/sync'(req, env, b) {
-    const u = await session(req, env), refus = {}, envoi = Object.entries(b.envoi || {});
+    const u = await session(req, env), chef = u.role === 'patron' && !u.dev, refus = {}, envoi = Object.entries(b.envoi || {});
     if (envoi.length > LOT) throw new Erreur(413, 'Trop de données en une fois.');
     // Un appareil qui n'a pas vu la remise à zéro doit d'abord vider sa copie.
     const raz = Number((await env.DB.prepare("SELECT data FROM objets WHERE path='systeme/raz'").first())?.data || 0);
@@ -213,15 +215,16 @@ const R = {
     if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi(u) });
     if (envoi.length) {
       let anciens = {}, couts = {}, prix = {}, reglages = {};
-      if (u.role !== 'patron') { // le vendeur n'envoie pas les prix d'achat : le serveur les ajoute
+      if (!chef) { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
-        for (const [p, d] of envoi) { if (p.startsWith('clients/')) lire.add(p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
+        for (const [p, d] of envoi) { if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (d?.k === 'a') lire.add('ops/' + d.ref); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare('SELECT path,data FROM objets WHERE path IN (SELECT value FROM json_each(?))').bind(JSON.stringify([...lire])).all();
-        for (const r of results) { const d = JSON.parse(r.data); if (r.path.startsWith('clients/')) anciens[r.path] = d; else if (r.path === 'reglages/boutique') reglages = d; else { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
+        for (const [p, d] of envoi) if (p.startsWith('ops/')) anciens[p] = d;
+        for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
       }
       const docs = [], ops = [];
       for (const [path, d] of envoi) try {
-        const { data, pub } = preparer(path, d, u, { ancien: anciens[path], couts, prix, reglages });
+        const { data, pub } = preparer(path, d, u, { anciens, couts, prix, reglages });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
@@ -232,7 +235,7 @@ const R = {
       if (lot.length) await env.DB.batch(lot);
     }
     // Une ancienne version de l'application (sans v) ne connaît pas les employés.
-    const depuis = Math.max(0, Number(b.depuis) || 0), col = u.role === 'patron' ? 'data' : 'pub';
+    const depuis = Math.max(0, Number(b.depuis) || 0), col = chef ? 'data' : 'pub';
     const [mx, rs] = await env.DB.batch([
       env.DB.prepare('SELECT COALESCE(MAX(n),0) m FROM objets'),
       env.DB.prepare(`SELECT n,path,${col} d FROM objets WHERE n>? AND ${col} IS NOT NULL AND path<>'systeme/raz'${b.v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis)]);

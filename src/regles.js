@@ -123,19 +123,23 @@ function tiers(d, o) {
 }
 
 // Renvoie { data, pub }. "ancien" = document déjà en base, "couts" = prix d'achat connus du serveur.
-export function preparer(path, d, user, { ancien, couts = {}, prix = {}, reglages = {}, maintenant = Date.now() } = {}) {
+export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, reglages = {}, maintenant = Date.now() } = {}) {
   const [c, id, reste] = String(path).split('/');
   exige(idOk(id) && reste === undefined && d && typeof d === 'object', 'Enregistrement incorrect');
-  const patron = user.role === 'patron', interdit = x => !patron && !!reglages.non?.includes(x);
+  // Le développeur gère l'application, mais ne voit ni n'écrit les prix d'achat et l'argent du commerce.
+  const patron = user.role === 'patron', dev = patron && !!user.dev, chef = patron && !dev, interdit = x => !patron && !!reglages.non?.includes(x);
   if (c === 'ops') {
     exige(Object.hasOwn(OPS, d.k), 'Opération inconnue');
-    if (!patron) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
+    const vise = d.k === 'a' ? anciens['ops/' + d.ref] : d; // opération annulée
+    const permisDev = dev && ((d.k === 'a' && vise?.k === 'v') || (vise?.k === 'm' && ['init', 'inv', 'perte'].includes(vise.ty)));
+    if (!chef && !permisDev) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au patron');
     exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')), 'Le patron a retiré ce droit aux vendeurs');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
-    if (!patron && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
+    if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
+    if (dev && o.k === 'm') { delete o.pa; if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
     // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au patron.
     if (o.k === 'v') {
       const hd = [];
@@ -147,8 +151,10 @@ export function preparer(path, d, user, { ancien, couts = {}, prix = {}, reglage
     return { data: o, pub: vueVendeur(o) };
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
-  if (!patron) exige(c === 'clients', 'Réservé au patron');
+  if (!chef) exige(c === 'clients' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au patron');
+  const ancien = anciens[path];
   const o = DOCS[c](d);
+  if (dev && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
   if (!patron) { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
     o.pl = (ancien ? ancien.pl : reglages.pl) || 0; delete o.arch; delete o.par;
