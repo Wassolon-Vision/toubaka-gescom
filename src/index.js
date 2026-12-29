@@ -292,10 +292,12 @@ const R = {
     const depuis = Math.max(0, Number(b.depuis) || 0), col = chef ? 'data' : 'pub';
     const v = Number(b.v) || 0, pat = estPatron(u);
     // Lignes privées : les notes, et les dépenses pour qui n'est pas patron. Seul leur auteur les reçoit.
-    const prive = "path LIKE 'notes/%'" + (chef || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL)");
+    const prive = "path LIKE 'notes/%'" + (chef || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
+    // Un vendeur ne reçoit des ventes des autres que les quantités, pour le stock. Les ventes à crédit restent entières : tous encaissent les dettes.
+    const lu = u.role === 'patron' || bout !== 'tbk' ? col : `CASE WHEN path LIKE 'ops/%' AND pub->>'k'='v' AND pub->>'m'<>'cre' AND par<>${Number(u.id)} THEN json_object('k','v','t',pub->>'t','l',(SELECT json_group_array(json_object('p',value->>'p','q',value->>'q','pv',0)) FROM json_each(pub,'$.l'))) ELSE pub END`;
     const [mx, rs, nl] = await env.DB.batch([
       env.DB.prepare(`SELECT COALESCE(MAX(n),0) m FROM ${T}`),
-      env.DB.prepare(`SELECT n,path,CASE WHEN ${prive} THEN data ELSE ${col} END d FROM ${T} WHERE n>? AND (CASE WHEN ${prive} THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
+      env.DB.prepare(`SELECT n,path,CASE WHEN ${prive} THEN data ELSE ${lu} END d FROM ${T} WHERE n>? AND (CASE WHEN ${prive} THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
       nonLus(env, u, pat)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.

@@ -124,7 +124,7 @@ const OPS = {
   },
   c: d => {
     const o = { ty: d.ty, mt: nb(d.mt), note: txt(d.note), cp: compte(d.cp) };
-    exige(['apport', 'retrait', 'ecart', 'transf'].includes(d.ty) && !Number.isNaN(o.mt), 'Mouvement de caisse incorrect');
+    exige(['apport', 'retrait', 'ecart', 'transf', 'vers'].includes(d.ty) && !Number.isNaN(o.mt) && (d.ty !== 'vers' || o.mt > 0), 'Mouvement de caisse incorrect');
     return o;
   },
   // Mouvement de Finances : mt > 0 l'argent arrive, mt < 0 il part. cp = hors : la caisse ne change pas.
@@ -134,6 +134,8 @@ const OPS = {
     return o;
   },
   a: d => { exige(idOk(d.ref), 'Annulation incorrecte'); return { ref: d.ref }; },
+  // Décision du LEADER-TBK Group sur une dépense ou un versement d'un vendeur
+  j: d => { exige(idOk(d.ref), 'Décision incorrecte'); return { ref: d.ref, ok: d.ok === true }; },
 };
 function salaire(d, o) {
   exige(idOk(d.em) && MOIS.test(d.mo), 'Salaire incorrect');
@@ -157,11 +159,14 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     const permisDev = dev && ((d.k === 'a' && vise?.k === 'v') || (vise?.k === 'm' && ['init', 'inv', 'perte'].includes(vise.ty)));
     if (!chef && !permisDev) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (dep && d.k === 'd' && !d.em && !d.i) // dépense du commerce : son auteur la voit, pas les autres vendeurs
+      || (dep && d.k === 'c' && d.ty === 'vers') // argent remis au LEADER-TBK Group
       || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au LEADER-TBK Group');
     exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')) && !(d.k === 'd' && interdit('dep')), 'Le LEADER-TBK Group a retiré ce droit aux vendeurs');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
+    // Hors LEADER-TBK Group, chacun a sa propre caisse (cv) : ses dépenses et ses versements en espèces attendent une décision.
+    if (!chef && dep) { o.cv = 1; if (o.k === 'd' || o.k === 'c') o.cp = 'esp'; }
     if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
     if (dev && o.k === 'm') { delete o.pa; if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
     // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au LEADER-TBK Group.
@@ -194,7 +199,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
 function vueVendeur(o) {
   if (o.k === 'v') return { ...o, l: o.l.map(({ pa, ...l }) => l) };
   if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q };
-  if (o.k === 'a') return o;
+  if (o.k === 'a' || o.k === 'j') return o;
   if ((o.k === 'r' || o.k === 'o' || o.k === 'e') && o.w === 'k') return o;
   return null;
 }

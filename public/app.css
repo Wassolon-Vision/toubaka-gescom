@@ -125,3 +125,4 @@ body.sur-accueil #bq{display:none}
 .ecr{display:grid;gap:8px;padding:10px 0;position:sticky;bottom:66px;background:var(--bg)}.rap1{display:flex;gap:8px;overflow-x:auto}.rap1 button{flex:none;font-size:14px;padding:6px 12px}.env{display:flex;gap:8px;align-items:end}.env textarea{flex:1;min-width:0;resize:none}.env button{flex:none;width:auto;padding-inline:16px}
 @media(min-width:900px){.ecr{bottom:0}}@media(min-width:900px) and (max-height:900px){nav{padding-top:6px}nav button{padding:6px 18px}}
 .sg{display:grid;gap:8px}.sg:empty{display:none}.sg p{margin:0}
+.dem{display:grid;gap:10px;padding:12px 0}.dem+.dem{border-top:1px solid var(--line)}

@@ -280,6 +280,18 @@ test('dépenses : un vendeur enregistre et voit seulement les siennes', async ()
   await S(A, { 'reglages/boutique': { nom: 'B', non: ['dep'] } }); assert.ok((await S(F, { 'ops/n6': { k: 'd', t, cat: 'x', mt: 5 } })).refus['ops/n6']);
   await S(A, { 'reglages/boutique': { nom: 'B' } });
 });
+test('caisse du vendeur : demandes, décisions et ventes des autres', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi) => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  const l = [{ p: 'z1', nm: 'Lampe', q: 2, pv: 8181, pa: 1 }];
+  let r = await S(F, { 'ops/q1': { k: 'd', t, cat: 'Transport', mt: 6001, cp: 'mm' }, 'ops/q2': { k: 'c', t, ty: 'vers', mt: 6002, cp: 'mm' }, 'ops/q3': { k: 'j', t, ref: 'q1', ok: true }, 'ops/q4': { k: 'c', t, ty: 'vers', mt: -5 }, 'ops/q5': { k: 'c', t, ty: 'apport', mt: 5 }, 'ops/q6': { k: 'v', t, n: 'F1', m: 'esp', l } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/q3', 'ops/q4', 'ops/q5']);
+  assert.equal(r.objets['ops/q1'].cv, 1); assert.equal(r.objets['ops/q1'].cp, 'esp'); assert.equal(r.objets['ops/q2'].cp, 'esp'); assert.equal(r.objets['ops/q6'].l[0].pv, 8181);
+  r = await S(D, { 'ops/q7': { k: 'j', t, ref: 'q1', ok: true } }); assert.ok(r.refus['ops/q7']); assert.ok(!r.objets['ops/q2'] && !r.objets['ops/q1']);
+  r = await S(A, { 'ops/q8': { k: 'j', t, ref: 'q1', ok: true }, 'ops/q9': { k: 'v', t, n: 'A1', m: 'esp', c: 'Secret', l }, 'ops/qa': { k: 'd', t, cat: 'Loyer', mt: 5, cp: 'mm' } }); assert.deepEqual(r.refus, {});
+  assert.equal(r.objets['ops/q2'].un, 'nene'); assert.equal(r.objets['ops/qa'].cv, undefined); assert.equal(r.objets['ops/qa'].cp, 'mm');
+  r = await S(F, {}); assert.equal(r.objets['ops/q8'].ok, true); assert.deepEqual(r.objets['ops/q9'], { k: 'v', t, l: [{ p: 'z1', q: 2, pv: 0 }] });
+});
 test('code de sécurité : seul le LEADER-TBK Group le change', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
   assert.equal((await req('verifier', { cle: cle('8') }, A)).s, 200); assert.equal((await req('verifier', { cle: cle('1') }, A)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, D)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, F)).s, 403);
