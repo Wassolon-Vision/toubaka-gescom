@@ -68,7 +68,27 @@ const DOCS = {
     return o;
   },
 };
-const DATE = /^\d{4}-\d\d-\d\d$/;
+const DATE = /^\d{4}-\d\d-\d\d$/, JOUR = 864e5;
+// Exercices : { d début, f fin, cl: [clôturés : d, f, t date de clôture, b situation ce jour-là] }. Heure de Guinée = UTC.
+const minuit = j => { const t = DATE.test(j) ? Date.parse(j + 'T00:00:00Z') : NaN; return t > 0 && new Date(t).toISOString().slice(0, 10) === j ? t : NaN; };
+export const cloture = r => { const l = r?.ex?.cl?.at(-1); return l ? minuit(l.f) + JOUR : 0; }; // tout ce qui est avant est en lecture seule
+const SITUATION = ['net', 'esp', 'mm', 'ven', 'st', 'k', 'f', 'gk', 'gf'];
+function exercice(d, avant, maintenant) {
+  const A = avant?.cl || [], N = Array.isArray(d?.cl) ? d.cl : [];
+  exige(minuit(d?.d) <= minuit(d?.f), 'Dates de l’exercice incorrectes');
+  const memes = Math.min(A.length, N.length);
+  exige(Math.abs(N.length - A.length) <= 1 && A.slice(0, memes).every((x, i) => x.d === N[i]?.d && x.f === N[i]?.f), 'Les exercices ont changé sur un autre appareil. Recommencez.');
+  const cl = A.slice(0, memes); // les archives gardées sont celles du serveur
+  if (N.length > A.length) {
+    const x = N.at(-1), b = {};
+    exige(avant && x.d === avant.d && x.f === avant.f, 'Les exercices ont changé sur un autre appareil. Recommencez.');
+    exige(minuit(x.f) + JOUR <= maintenant, 'Cet exercice n’est pas encore terminé');
+    for (const k of SITUATION) { b[k] = nb(x.b?.[k] ?? 0); exige(!Number.isNaN(b[k]), 'Clôture incorrecte'); }
+    cl.push({ d: x.d, f: x.f, t: maintenant, b });
+  }
+  exige(!cl.length || minuit(d.d) === minuit(cl.at(-1).f) + JOUR, 'Le nouvel exercice doit commencer le lendemain de la clôture');
+  return { d: d.d, f: d.f, cl };
+}
 const compte = v => (v === 'mm' ? 'mm' : 'esp');
 const OPS = {
   v: d => {
@@ -172,7 +192,10 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')) && !(d.k === 'd' && interdit('dep')), 'Le LEADER-TBK Group a retiré ce droit aux vendeurs');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
+    const clos = cloture(reglages);
+    exige(!(clos && (d.k === 'a' || (d.k === 'j' && d.ok === true)) && anciens['ops/' + d.ref]?.t < clos), 'Exercice clôturé : cette opération ne peut plus changer');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
+    if (t < clos) { o.t = clos; o.tr = t; } // arrivée après la clôture (appareil sans internet) : comptée au début du nouvel exercice
     // Hors LEADER-TBK Group, chacun a sa propre caisse (cv) : ses dépenses et ses versements en espèces attendent une décision.
     if (!chef && dep) { o.cv = 1; if (o.k === 'd' || o.k === 'c') o.cp = 'esp'; }
     if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
@@ -192,6 +215,10 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   const ancien = anciens[path];
   const o = DOCS[c](d);
   if (c === 'reglages' && (dev || user.maint)) { delete o.sc; if (ancien?.sc) o.sc = ancien.sc; } // seul le LEADER-TBK Group change le code de sécurité
+  if (c === 'reglages') { // les exercices changent seulement sur demande (exm) du LEADER-TBK Group, jamais par une ancienne copie des réglages
+    if (ancien?.ex) o.ex = ancien.ex;
+    if (d.exm && chef && !user.maint) o.ex = exercice(d.ex, ancien?.ex, maintenant);
+  }
   if (dev && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
   if (!patron && c === 'clients') { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
@@ -201,6 +228,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   }
   let pub = o;
   if (c === 'fourn' || c === 'emp' || c === 'fin' || c === 'notes') pub = null;
+  if (o.ex) pub = { ...o, ex: { ...o.ex, cl: (o.ex.cl || []).map(({ b, ...x }) => x) } };
   if (c === 'produits') { pub = { ...o }; delete pub.pa; }
   return { data: o, pub };
 }

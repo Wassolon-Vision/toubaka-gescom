@@ -317,3 +317,30 @@ test('code de sécurité : seul le LEADER-TBK Group le change', async () => {
   assert.ok((await S(A, 'tbk', { [R]: { nom: 'B', sc: { s: 'x', h: 'y' } } })).refus[R]);
   assert.ok(!(await S(A, 'tbk', { [R]: { nom: 'B' } })).objets[R].sc);
 });
+test('exercices : clôture, archives en lecture seule, réouverture', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const R = 'reglages/boutique', j = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), ms = n => Date.parse(j(n) + 'T12:00:00Z');
+  const S = async (ck, envoi, b = 'tbk') => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const E = (ex, b) => ({ [R]: { nom: 'B', exm: 1, ex } }), v = (n, t) => ({ k: 'v', t, n, m: 'esp', l: [{ p: 'h1', nm: 'Gaz', q: 1, pv: 10000 }] });
+  const e1 = { d: j(-30), f: j(-3), cl: [] }, c1 = { d: j(-30), f: j(-3), t: 1, b: { net: 77123, esp: 5 } }, e2 = { d: j(-2), f: j(300), cl: [c1] };
+  assert.ok((await S(A, E({ d: j(1), f: j(0) }))).refus[R]); assert.ok((await S(A, E({ d: '2026-02-31', f: j(0) }))).refus[R]);
+  assert.ok((await S(A, E(e2))).refus[R]); // rien à clôturer
+  assert.equal((await S(D, E(e1))).objets[R].ex, undefined); assert.ok((await S(F, E(e1))).refus[R]);
+  assert.deepEqual((await S(A, E(e1))).objets[R].ex, e1);
+  assert.deepEqual((await S(A, { [R]: { nom: 'B' } })).objets[R].ex, e1); // une copie ancienne des réglages n'efface rien
+  let r = await S(A, { 'ops/x1': v('X1', ms(-10)), 'ops/x2': { k: 'd', t: ms(-10), cat: 'Loyer', mt: 5 } }); assert.deepEqual(r.refus, {});
+  await S(F, { 'ops/x3': { k: 'd', t: ms(-9), cat: 'Transport', mt: 7 } });
+  assert.ok((await S(A, E({ ...e2, d: j(-1) }))).refus[R]); // trou entre deux exercices
+  assert.ok((await S(A, E({ d: j(2), f: j(9), cl: [{ ...c1, f: j(1) }] }))).refus[R]); // pas encore terminé
+  r = await S(A, E(e2)); assert.deepEqual(r.refus, {}); assert.equal(r.objets[R].ex.cl[0].b.net, 77123); assert.ok(r.objets[R].ex.cl[0].t > 1);
+  for (const ck of [D, F]) { const o = (await S(ck, {})).objets[R]; assert.equal(o.ex.cl.length, 1); assert.ok(!JSON.stringify(o).includes('77123')); }
+  r = await S(A, { 'ops/xa': { k: 'a', t: Date.now(), ref: 'x1' }, 'ops/xb': { k: 'a', t: Date.now(), ref: 'x2' }, 'ops/xc': { k: 'j', t: Date.now(), ref: 'x3', ok: true }, 'ops/xd': { k: 'j', t: Date.now(), ref: 'x3', ok: false } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/xa', 'ops/xb', 'ops/xc']);
+  assert.ok((await S(D, { 'ops/xe': { k: 'a', t: Date.now(), ref: 'x1' } })).refus['ops/xe']);
+  r = await S(F, { 'ops/x4': v('X4', ms(-10)) }); assert.equal(r.objets['ops/x4'].t, Date.parse(j(-2))); assert.equal(r.objets['ops/x4'].tr, ms(-10)); // vente gardée, dans le nouvel exercice
+  r = await S(A, { 'ops/x1': v('X1', ms(-10)), 'ops/xf': { k: 'a', t: Date.now(), ref: 'x4' } }); assert.deepEqual(r.refus, {}); assert.equal(r.objets['ops/x1'].t, ms(-10));
+  assert.ok((await S(A, E({ d: j(-60), f: j(300), cl: [] }))).objets[R].ex.cl.length === 0); // réouverture
+  r = await S(A, { 'ops/xg': { k: 'a', t: Date.now(), ref: 'x1' } }); assert.deepEqual(r.refus, {});
+  assert.equal((await S(A, {}, 'creme')).objets[R]?.ex, undefined); // chaque boutique a ses exercices
+  assert.equal((await S(D, E(e1), 'creme')).objets[R].ex, undefined);
+});

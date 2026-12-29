@@ -215,6 +215,7 @@ const R = {
     const raz = Date.now(), T = TABLES[TOUTES.includes(b.b) ? b.b : 'tbk'];
     await env.DB.batch([
       env.DB.prepare(b.quoi === 'ops' ? `DELETE FROM ${T} WHERE path LIKE 'ops/%'` : `DELETE FROM ${T} WHERE path<>'reglages/boutique' AND path NOT LIKE 'notes/%'`),
+      env.DB.prepare(`UPDATE ${T} SET data=json_remove(data,'$.ex.cl'),pub=json_remove(pub,'$.ex.cl') WHERE path='reglages/boutique'`),
       env.DB.prepare(`INSERT OR REPLACE INTO ${T}(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)`).bind(String(raz), u.id, raz)]);
     return json({ raz });
   },
@@ -264,9 +265,9 @@ const R = {
     if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi(u) });
     if (envoi.length) {
       let anciens = {}, couts = {}, prix = {}, reglages = {};
-      if (!chef || u.dev) { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
+      { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
-        for (const [p, d] of envoi) { if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (d?.k === 'a') lire.add('ops/' + d.ref); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
+        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j') lire.add('ops/' + d.ref); if (chef && !u.dev) continue; if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare(`SELECT path,data FROM ${T} WHERE path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...lire])).all();
         for (const [p, d] of envoi) if (p.startsWith('ops/')) anciens[p] = d;
         for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
