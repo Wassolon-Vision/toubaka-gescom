@@ -127,3 +127,4 @@ body.sur-accueil #bq{display:none}
 .sg{display:grid;gap:8px}.sg:empty{display:none}.sg p{margin:0}
 .dem{display:grid;gap:10px;padding:12px 0}.dem+.dem{border-top:1px solid var(--line)}
 .ct{color:var(--tb);font-weight:600}
+.tot .vg{grid-column:1/-1}.tot .vg .num{font-size:clamp(28px,8vw,38px)}.tot .vn{font-size:13px;opacity:.88}
