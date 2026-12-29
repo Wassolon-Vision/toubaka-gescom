@@ -292,6 +292,17 @@ test('caisse du vendeur : demandes, décisions et ventes des autres', async () =
   assert.equal(r.objets['ops/q2'].un, 'nene'); assert.equal(r.objets['ops/qa'].cv, undefined); assert.equal(r.objets['ops/qa'].cp, 'mm');
   r = await S(F, {}); assert.equal(r.objets['ops/q8'].ok, true); assert.deepEqual(r.objets['ops/q9'], { k: 'v', t, l: [{ p: 'z1', q: 2, pv: 0 }] });
 });
+test('vente au carton', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), F = await con('nene', '7');
+  const S = async (ck, envoi) => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  const g = { nom: 'Gaz', pa: 8000, pv: 10000, nc: 28, pc: 250000 };
+  let r = await S(A, { 'produits/h1': g, 'produits/h2': { ...g, nom: 'H2', nc: 1 }, 'produits/h3': { ...g, nom: 'H3', nc: 2.5 }, 'reglages/boutique': { nom: 'B', non: ['prix'] } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['produits/h2', 'produits/h3']); assert.equal(r.objets['produits/h1'].nc, 28); assert.equal(r.objets['produits/h1'].pc, 250000);
+  const L = (q, pv, ct) => ({ p: 'h1', nm: 'Gaz', q, pv, ct, nc: 28 }), v = (...l) => ({ k: 'v', t, n: 'c', m: 'esp', l });
+  r = await S(F, { 'ops/h4': v(L(56, 250000 / 28, 2), { p: 'h1', nm: 'Gaz', q: 5, pv: 10000 }), 'ops/h5': v(L(30, 250000 / 28, 1)), 'ops/h6': v(L(28, 200000 / 28, 1)) });
+  assert.deepEqual(Object.keys(r.refus), ['ops/h5']); assert.equal(r.objets['ops/h4'].hd, undefined); assert.equal(r.objets['ops/h4'].l[0].ct, 2); assert.deepEqual(r.objets['ops/h6'].hd, ['prix']);
+  await S(A, { 'reglages/boutique': { nom: 'B' } });
+});
 test('code de sécurité : seul le LEADER-TBK Group le change', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
   assert.equal((await req('verifier', { cle: cle('8') }, A)).s, 200); assert.equal((await req('verifier', { cle: cle('1') }, A)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, D)).s, 403); assert.equal((await req('verifier', { cle: cle('7') }, F)).s, 403);

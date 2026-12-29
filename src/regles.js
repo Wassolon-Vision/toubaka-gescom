@@ -16,6 +16,10 @@ const DOCS = {
       o.pg = nb(d.pg); o.qg = nb(d.qg ?? 0);
       exige(o.pg > 0 && o.pg <= o.pv && o.qg >= 0, 'Prix en gros incorrect');
     }
+    if (d.nc) { // vendu aussi au carton : nc pièces par carton, pc prix du carton (vide = nc fois le prix de vente)
+      o.nc = nb(d.nc); exige(Number.isInteger(o.nc) && o.nc >= 2, 'Carton incorrect');
+      if (d.pc) { o.pc = nb(d.pc); exige(o.pc > 0, 'Prix du carton incorrect'); }
+    }
     return o;
   },
   clients: d => {
@@ -73,6 +77,10 @@ const OPS = {
       const y = { p: x.p, nm: txt(x.nm, 80), q: nb(x.q), pv: nb(x.pv), pa: nb(x.pa ?? 0) };
       exige(idOk(y.p) && y.q > 0 && y.pv >= 0 && y.pa >= 0, 'Ligne de vente incorrecte');
       if (x.gr) y.gr = true; // vendu au prix en gros
+      if (x.ct) { // ct cartons de nc pièces : q et pv restent en pièces
+        y.ct = nb(x.ct); y.nc = nb(x.nc);
+        exige(Number.isInteger(y.ct) && Number.isInteger(y.nc) && y.ct > 0 && y.nc >= 2 && y.q === y.ct * y.nc, 'Ligne de vente incorrecte');
+      }
       return y;
     });
     const o = { n: txt(d.n, 40), m: ['esp', 'mm', 'cre'].includes(d.m) ? d.m : 'autre', c: txt(d.c, 60), tel: txt(d.tel, 30), l };
@@ -173,7 +181,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     if (o.k === 'v') {
       const hd = [];
       if (interdit('cre') && o.m === 'cre') hd.push('cre');
-      const juste = (l, x) => !x || l.pv === x.pv || (x.pg > 0 && l.pv === x.pg && l.q >= (x.qg || 0));
+      const juste = (l, x) => !x || (l.ct ? l.nc === x.nc && Math.abs(l.pv * l.nc - (x.pc || x.nc * x.pv)) < 0.01 : l.pv === x.pv) || !l.ct && (x.pg > 0 && l.pv === x.pg && l.q >= (x.qg || 0));
       if (interdit('prix') && !o.l.every(l => juste(l, prix[l.p]))) hd.push('prix');
       if (hd.length) o.hd = hd;
     }
