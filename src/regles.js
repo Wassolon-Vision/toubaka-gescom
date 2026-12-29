@@ -16,8 +16,6 @@ const DOCS = {
       o.pg = nb(d.pg); o.qg = nb(d.qg ?? 0);
       exige(o.pg > 0 && o.pg <= o.pv && o.qg >= 0, 'Prix en gros incorrect');
     }
-    // Articles disponibles : nombre écrit à la main et heure de saisie. Il ne change ni le stock ni le bénéfice.
-    if (d.dis !== undefined && d.dis !== null) { o.dis = nb(d.dis); o.dt = nb(d.dt ?? 0); exige(o.dis >= 0 && o.dt >= 0, 'Nombre incorrect'); }
     return o;
   },
   clients: d => {

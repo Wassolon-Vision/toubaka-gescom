@@ -294,11 +294,3 @@ test('code de sécurité : seul le LEADER-TBK Group le change', async () => {
   assert.ok((await S(A, 'tbk', { [R]: { nom: 'B', sc: { s: 'x', h: 'y' } } })).refus[R]);
   assert.ok(!(await S(A, 'tbk', { [R]: { nom: 'B' } })).objets[R].sc);
 });
-test('articles disponibles : écrits à la main, sans effet sur le stock', async () => {
-  const A = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
-  const S = async envoi => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, envoi }, A)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, envoi }, A)).j; return r; };
-  const p = { nom: 'Dispo', pa: 5, pv: 9, un: 'pièce', al: 0, cat: '' }, k = 'produits/dispo1';
-  let o = (await S({ [k]: { ...p, dis: 0, dt: 12 } })).objets[k]; assert.equal(o.dis, 0); assert.equal(o.dt, 12);
-  assert.ok((await S({ [k]: { ...p, dis: -1 } })).refus[k]); assert.ok((await S({ [k]: { ...p, dis: 'x' } })).refus[k]);
-  o = (await S({ [k]: p })).objets[k]; assert.ok(!('dis' in o));
-});
