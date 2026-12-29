@@ -37,7 +37,7 @@ const DOCS = {
     if (d.fin) { exige(MOIS.test(d.fin), 'Mois incorrect'); o.fin = d.fin; }
     return o;
   },
-  // Finances du PDG. mt = montant du prêt, cotisation, objectif d'épargne ou limite du budget par mois.
+  // Finances du LEADER-TBK Group. mt = montant du prêt, cotisation, objectif d'épargne ou limite du budget par mois.
   fin: d => {
     const o = { ty: d.ty, nom: txt(d.nom, 60).trim(), mt: nb(d.mt ?? 0) };
     exige(['pret', 'tontine', 'epargne', 'budget'].includes(o.ty) && o.nom && o.mt >= 0 && (o.mt > 0 || o.ty === 'epargne'), 'Finances : fiche incomplète');
@@ -157,14 +157,14 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     const permisDev = dev && ((d.k === 'a' && vise?.k === 'v') || (vise?.k === 'm' && ['init', 'inv', 'perte'].includes(vise.ty)));
     if (!chef && !permisDev) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (dep && d.k === 'd' && !d.em && !d.i) // dépense du commerce : son auteur la voit, pas les autres vendeurs
-      || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au PDG');
-    exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')) && !(d.k === 'd' && interdit('dep')), 'Le PDG a retiré ce droit aux vendeurs');
+      || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au LEADER-TBK Group');
+    exige(!(d.k === 'r' && interdit('enc')) && !(d.k === 'e' && !d.us && interdit('av')) && !(d.k === 'd' && interdit('dep')), 'Le LEADER-TBK Group a retiré ce droit aux vendeurs');
     const t = nb(d.t);
     exige(t > 0 && t < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
     if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
     if (dev && o.k === 'm') { delete o.pa; if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
-    // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au PDG.
+    // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au LEADER-TBK Group.
     if (o.k === 'v') {
       const hd = [];
       if (interdit('cre') && o.m === 'cre') hd.push('cre');
@@ -175,10 +175,10 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     return { data: o, pub: vueVendeur(o) };
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
-  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au PDG');
+  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au LEADER-TBK Group');
   const ancien = anciens[path];
   const o = DOCS[c](d);
-  if (c === 'reglages' && (dev || user.maint)) { delete o.sc; if (ancien?.sc) o.sc = ancien.sc; } // seul le PDG change le code de sécurité
+  if (c === 'reglages' && (dev || user.maint)) { delete o.sc; if (ancien?.sc) o.sc = ancien.sc; } // seul le LEADER-TBK Group change le code de sécurité
   if (dev && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
   if (!patron && c === 'clients') { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
