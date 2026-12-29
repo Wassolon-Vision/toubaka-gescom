@@ -126,6 +126,10 @@ const OPS = {
       exige(o.q > 0 && o.av >= 0, 'Approvisionnement incorrect');
       if (d.i) { exige(idOk(d.i), 'Fournisseur incorrect'); o.i = d.i; }
     }
+    if (d.ty === 'inv' && d.iv) { // inventaire complet : iv son numéro, c compté, th stock au moment du comptage
+      o.iv = d.iv; o.c = nb(d.c); o.th = nb(d.th);
+      exige(idOk(o.iv) && o.c >= 0 && Math.abs(o.c - o.th - o.q) < 0.01, 'Inventaire incorrect');
+    }
     return o;
   },
   r: d => tiers(d, { mt: nb(d.mt), cp: compte(d.cp) }),
@@ -234,7 +238,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
 }
 function vueVendeur(o) {
   if (o.k === 'v') return { ...o, l: o.l.map(({ pa, ...l }) => l) };
-  if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q };
+  if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q, ...(o.iv ? { iv: o.iv, c: o.c, th: o.th, un: o.un } : {}) };
   if (o.k === 'a' || o.k === 'j') return o;
   if ((o.k === 'r' || o.k === 'o' || o.k === 'e') && o.w === 'k') return o;
   return null;

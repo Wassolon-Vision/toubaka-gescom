@@ -344,3 +344,15 @@ test('exercices : clôture, archives en lecture seule, réouverture', async () =
   assert.equal((await S(A, {}, 'creme')).objets[R]?.ex, undefined); // chaque boutique a ses exercices
   assert.equal((await S(D, E(e1), 'creme')).objets[R].ex, undefined);
 });
+test('inventaire : écart vérifié, prix d’achat caché au développeur, refusé au vendeur', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7'), t = Date.now();
+  const S = async (ck, envoi) => { let r = (await req('sync', { v: 3, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 3, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  const m = (q, c, th) => ({ k: 'm', t, p: 'iv1', ty: 'inv', q, iv: 'inv001', c, th, note: 'Décembre' });
+  await S(A, { 'produits/iv1': { nom: 'Lampe', pa: 7411, pv: 9000 }, 'ops/iva': { k: 'm', t, p: 'iv1', ty: 'init', q: 10, pa: 7411 } });
+  let r = await S(D, { 'ops/ivb': m(-2, 8, 10), 'ops/ivc': m(-2, 9, 10), 'ops/ivd': m(-11, -1, 10), 'ops/ive': m(0, 8, 8) });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/ivc', 'ops/ivd']);
+  assert.ok(!JSON.stringify(r.objets['ops/ivb']).includes('7411'));
+  assert.deepEqual([r.objets['ops/ivb'].iv, r.objets['ops/ivb'].c, r.objets['ops/ivb'].th], ['inv001', 8, 10]);
+  assert.equal((await S(A, {})).objets['ops/ivb'].pa, 7411);
+  assert.ok((await S(F, { 'ops/ivf': m(-1, 7, 8) })).refus['ops/ivf']);
+});
