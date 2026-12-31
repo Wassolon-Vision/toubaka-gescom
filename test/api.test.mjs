@@ -251,6 +251,20 @@ test('finances : patron seulement', async () => {
   assert.equal((await S(F, {})).objets['notes/n1'].tx, 'note de Fatou');
   assert.equal((await S(F, { 'notes/n1': { ti: '', tx: '', t, arch: true } })).objets['notes/n1'].arch, true);
 });
+test('gestion leader : seulement son auteur', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi, v = 4, b = 'tbk') => { let r = (await req('sync', { v, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const L = { ty: 'paie', mt: 5077123, d: '2026-12-31', mo: '2026-12', t };
+  let r = await S(A, { 'perso/a1': L, 'perso/a2': { ty: 'fin', mt: 2077123, d: '2026-12-31', mf: 'Construction', t }, 'perso/x1': { ty: 'fin', mt: 5, d: '2026-12-31', t }, 'perso/x2': { ...L, mt: -5 }, 'perso/x3': { ...L, d: '2026-02-31' }, 'perso/x4': { ...L, mo: '13' } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['perso/x1', 'perso/x2', 'perso/x3', 'perso/x4']);
+  assert.equal(r.objets['perso/a1'].mt, 5077123); assert.equal(r.objets['perso/a2'].mf, 'Construction');
+  assert.ok(!(await S(A, {}, 3)).objets['perso/a1'], 'ancienne version');
+  for (const ck of [D, F]) { r = await S(ck, { 'perso/a1': { ...L, mt: 1 }, 'perso/z': L }); assert.equal(Object.keys(r.refus).length, 2); assert.ok(!/077123|Construction/.test(JSON.stringify(r.objets))); }
+  assert.ok((await S(D, { 'perso/c': L }, 4, 'creme')).refus['perso/c'], 'pas à la Crémerie');
+  assert.equal((await S(A, {})).objets['perso/a1'].mt, 5077123);
+  r = await S(A, { 'perso/a2': { ty: 'fin', mt: 9, d: '2026-12-31', mf: 'Construction', t, arch: true } });
+  assert.equal(r.objets['perso/a2'].arch, true); assert.equal(r.objets['perso/a2'].mf, ''); assert.equal(r.objets['perso/a2'].mt, 0);
+});
 test('assistant : chacun sa conversation avec le LEADER-TBK Group', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7'), M = (ck, b) => req('messages', b, ck);
   assert.equal((await req('messages', {})).s, 401);

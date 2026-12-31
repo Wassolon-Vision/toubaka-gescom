@@ -49,6 +49,15 @@ const DOCS = {
     if (o.ty === 'tontine') { o.fr = d.fr; o.nb = nb(d.nb); o.deb = d.deb; exige(['j', 's', 'm'].includes(o.fr) && Number.isInteger(o.nb) && o.nb > 0 && o.nb <= 1000 && DATE.test(o.deb), 'Tontine incorrecte'); }
     return o;
   },
+  // Gestion leader : argent personnel, sans lien avec le commerce. Privé comme le bloc-notes.
+  perso: d => {
+    const o = { ty: d.ty, mt: nb(d.mt), d: d.d, mf: txt(d.mf, 80).trim(), t: nb(d.t) };
+    exige(['paie', 'autre', 'fin'].includes(o.ty) && o.t > 0 && minuit(o.d) > 0, 'Gestion leader : ligne incorrecte');
+    if (d.arch === true) return { ...o, mt: 0, mf: '' }; // supprimée : le montant et le motif sont effacés
+    exige(o.mt > 0 && (o.ty === 'paie' || o.mf), 'Gestion leader : montant ou motif manquant');
+    if (o.ty === 'paie') { exige(MOIS.test(d.mo), 'Mois incorrect'); o.mo = d.mo; }
+    return o;
+  },
   // Bloc-notes : privé, seul son auteur le reçoit (voir la lecture dans index.js).
   notes: d => {
     const o = { ti: txt(d.ti, 80).trim(), tx: txt(d.tx, 5000), t: nb(d.t) };
@@ -216,6 +225,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
   if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au LEADER-TBK Group');
+  exige(c !== 'perso' || (chef && dep), 'Réservé au LEADER-TBK Group');
   const ancien = anciens[path];
   const o = DOCS[c](d);
   if (c === 'reglages' && (dev || user.maint)) { delete o.sc; if (ancien?.sc) o.sc = ancien.sc; } // seul le LEADER-TBK Group change le code de sécurité
@@ -231,7 +241,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     if (ancien?.arch) o.arch = true;
   }
   let pub = o;
-  if (c === 'fourn' || c === 'emp' || c === 'fin' || c === 'notes') pub = null;
+  if (c === 'fourn' || c === 'emp' || c === 'fin' || c === 'notes' || c === 'perso') pub = null;
   if (o.ex) pub = { ...o, ex: { ...o.ex, cl: (o.ex.cl || []).map(({ b, ...x }) => x) } };
   if (c === 'produits') { pub = { ...o }; delete pub.pa; }
   return { data: o, pub };
