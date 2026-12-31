@@ -288,6 +288,24 @@ test('droits par vendeur', async () => {
   assert.equal((await req('equipe', undefined, F)).s, 403);
   await S(A, { 'reglages/boutique': { nom: 'B' }, 'produits/dr': { ...pr, arch: true } }); await req('equipe', { action: 'actif', id: x.id, actif: false }, A);
 });
+test('voir toute la gestion : lecture seule, donné par le LEADER-TBK Group seul', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8');
+  for (const [login, role, k] of [['voit', 'vendeur', '7'], ['techno', 'dev', '6']]) assert.equal((await req('equipe', { action: 'ajouter', login, nom: login, role, acces: ['tbk'], cle: cle(k), droits: ['cre', 'voir'] }, A)).s, 200);
+  const F = await con('voit', '7'), D = await con('techno', '6'), id = (await req('equipe', undefined, A)).j.equipe.find(u => u.login === 'voit').id;
+  const S = async (ck, envoi, v = 5) => { let r = (await req('sync', { v, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  await S(A, { 'produits/vo': { nom: 'Vo', pa: 8123, pv: 9000 }, 'ops/vo1': { k: 'd', t, cat: 'Loyer', mt: 8124 }, 'emp/vo': { nom: 'Emp', hs: { '2026-12': 8125 } }, 'notes/vo': { ti: 'secret8126', tx: 'x', t }, 'perso/vo': { ty: 'autre', d: '2026-12-01', mt: 8127, mf: 'x' }, 'ops/vo2': { k: 'c', t, ty: 'apport', mt: 8128 } });
+  let r = await S(F, {}), x = JSON.stringify(r.objets); assert.ok(r.moi.dr.includes('voir')); for (const n of ['8123', '8124', '8125', '8128']) assert.ok(x.includes(n), n); assert.ok(!/8126|8127/.test(x), 'notes et argent personnel cachés');
+  r = await S(F, {}, 4); assert.ok(!r.moi.dr.includes('voir')); assert.ok(!/812[3-8]/.test(JSON.stringify(r.objets)), 'ancienne version');
+  r = await S(F, { 'produits/vo': { nom: 'Z', pa: 1, pv: 1 }, 'ops/vo3': { k: 'a', t, ref: 'vo1' }, 'ops/vo4': { k: 'c', t, ty: 'retrait', mt: 5 }, 'emp/vo': { nom: 'Z', hs: { '2026-12': 1 } }, 'reglages/boutique': { nom: 'Z' } }); assert.equal(Object.keys(r.refus).length, 5);
+  assert.ok(!/8123|8124/.test(JSON.stringify((await S(D, {})).objets)), 'le développeur ne voit pas plus');
+  const m = (ck, droits) => req('equipe', { action: 'modifier', id, nom: 'voit', role: 'vendeur', droits }, ck), a = async () => (await S(F, {})).moi.dr.includes('voir');
+  await m(D, ['cre']); assert.ok(await a(), 'le développeur ne le retire pas'); assert.equal((await req('equipe', { action: 'motdepasse', id, cle: cle('5') }, D)).s, 403);
+  await m(A, ['cre']); assert.ok(!await a()); assert.ok(!/812[3-8]/.test(JSON.stringify((await S(F, {})).objets)));
+  await m(D, ['cre', 'voir']); assert.ok(!await a(), 'le développeur ne le donne pas');
+  await req('equipe', { action: 'ajouter', login: 'voit2', nom: 'v', role: 'vendeur', cle: cle('4'), droits: ['voir'] }, D); assert.deepEqual((await S(await con('voit2', '4'), {})).moi.dr, []);
+  await S(A, { 'ops/vo5': { k: 'a', t, ref: 'vo1' }, 'ops/vo6': { k: 'a', t, ref: 'vo2' }, 'produits/vo': { nom: 'Vo', pa: 1, pv: 1, arch: true }, 'emp/vo': { nom: 'Emp', hs: { '2026-12': 1 }, arch: true } });
+  for (const u of (await req('equipe', undefined, A)).j.equipe) if (['voit', 'voit2', 'techno'].includes(u.login)) await req('equipe', { action: 'actif', id: u.id, actif: false }, A);
+});
 test('assistant : chacun sa conversation avec le LEADER-TBK Group', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7'), M = (ck, b) => req('messages', b, ck);
   assert.equal((await req('messages', {})).s, 401);

@@ -6,8 +6,8 @@ const idOk = v => typeof v === 'string' && ID.test(v);
 const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
 export class Refus extends Error {}
 
-// Droits de base d'un vendeur, puis accès en plus : entrées de stock, produits, annuler ses ventes du jour, inventaire et pertes
-const DROITS = ['cre', 'prix', 'enc', 'av', 'dep'], PLUS = ['ent', 'prod', 'ann', 'inv'];
+// Droits de base d'un vendeur, puis accès en plus : entrées de stock, produits, annuler ses ventes du jour, inventaire et pertes, voir toute la gestion (lecture seule)
+const DROITS = ['cre', 'prix', 'enc', 'av', 'dep'], PLUS = ['ent', 'prod', 'ann', 'inv', 'voir'];
 export const droits = l => (Array.isArray(l) ? [...DROITS, ...PLUS].filter(x => l.includes(x)) : null);
 const jour = t => new Date(t).toISOString().slice(0, 10);
 const FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;

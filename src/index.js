@@ -174,7 +174,14 @@ const R = {
     const p = await patron(req, env);
     // Après la livraison, le développeur ne peut pas se donner un accès de patron.
     if (p.dev && b.role === 'patron' && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le LEADER-TBK Group utilise déjà l’application. Lui seul peut créer un autre patron.');
-    const liste = Array.isArray(b.droits) ? JSON.stringify(droits(b.droits)) : null;
+    let choisis = Array.isArray(b.droits) ? droits(b.droits) : null;
+    // « Voir toute la gestion » : seul le LEADER-TBK Group le donne ou le retire. Le développeur ne peut pas non plus entrer dans un tel compte.
+    if (p.dev) {
+      const x = b.action !== 'ajouter' && await env.DB.prepare('SELECT role,droits FROM users WHERE id=?').bind(Number(b.id)).first(), a = !!(x && sesDroits(x)?.includes('voir'));
+      if (a && b.action === 'motdepasse') throw new Erreur(403, 'Cette personne voit toute la gestion. Seul le LEADER-TBK Group peut changer son mot de passe.');
+      if (choisis) choisis = [...choisis.filter(d => d !== 'voir'), ...(a ? ['voir'] : [])];
+    }
+    const liste = choisis && JSON.stringify(choisis);
     if (b.action === 'ajouter') {
       const { login, nom } = identite(b), s = await secret(b.cle), [role, dev] = rang(b.role);
       const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,acces,droits,sel,hash,cree) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, b.acces ? choix(b.acces) : 'tbk', liste, s.sel, s.hash, Date.now()).run();
@@ -257,14 +264,16 @@ const R = {
     // Une ancienne version de l'application n'envoie pas la boutique : c'est TOUBAKA.
     const bout = b.b === undefined ? 'tbk' : String(b.b), ou = acces(u);
     if (!TOUTES.includes(bout)) throw new Erreur(400, 'Boutique inconnue.');
-    if (!ou.includes(bout)) return json({ autre: ou[0], moi: moi(u) });
+    // Autorisé par le LEADER-TBK Group à tout voir, sans rien changer de plus. Une ancienne version de l'application (avant v5) ne sait pas le faire.
+    const v = Number(b.v) || 0, voir = v >= 5 && !!sesDroits(u)?.includes('voir'), moi5 = u => { const m = moi(u); if (v < 5 && m.dr) m.dr = m.dr.filter(d => d !== 'voir'); return m; };
+    if (!ou.includes(bout)) return json({ autre: ou[0], moi: moi5(u) });
     const T = TABLES[bout];
     // Le développeur voit tout à la Crémerie, mais pas les prix d'achat ni l'argent de TOUBAKA.
     const qui = bout === 'creme' ? { ...u, dev: 0, maint: !!u.dev } : u, chef = qui.role === 'patron' && !qui.dev;
     // Un appareil qui n'a pas vu la remise à zéro doit d'abord vider sa copie.
     const raz = Number((await env.DB.prepare(`SELECT data FROM ${T} WHERE path='systeme/raz'`).first())?.data || 0);
     if (raz && b.raz === undefined) throw new Erreur(409, 'Mettez l’application à jour.');
-    if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi(u) });
+    if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi5(u) });
     if (envoi.length) {
       let anciens = {}, couts = {}, prix = {}, reglages = {};
       { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
@@ -292,19 +301,19 @@ const R = {
       if (lot.length) await env.DB.batch(lot);
     }
     // Une ancienne version de l'application ne connaît pas les employés (v2), les finances ni les notes (v3), la gestion leader (v4).
-    const depuis = Math.max(0, Number(b.depuis) || 0), col = chef ? 'data' : 'pub';
-    const v = Number(b.v) || 0, pat = estPatron(u);
+    const depuis = Math.max(0, Number(b.depuis) || 0), col = chef || voir ? 'data' : 'pub';
+    const pat = estPatron(u);
     // Lignes privées : les notes, la gestion leader, et les dépenses pour qui n'est pas patron. Seul leur auteur les reçoit.
-    const prive = "path LIKE 'notes/%' OR path LIKE 'perso/%'" + (chef || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
+    const prive = "path LIKE 'notes/%' OR path LIKE 'perso/%'" + (chef || voir || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
     // Un vendeur ne reçoit des ventes des autres que les quantités, pour le stock. Les ventes à crédit restent entières : tous encaissent les dettes.
-    const lu = u.role === 'patron' || bout !== 'tbk' ? col : `CASE WHEN path LIKE 'ops/%' AND pub->>'k'='v' AND pub->>'m'<>'cre' AND par<>${Number(u.id)} THEN json_object('k','v','t',pub->>'t','l',(SELECT json_group_array(json_object('p',value->>'p','q',value->>'q','pv',0)) FROM json_each(pub,'$.l'))) ELSE pub END`;
+    const lu = u.role === 'patron' || voir || bout !== 'tbk' ? col : `CASE WHEN path LIKE 'ops/%' AND pub->>'k'='v' AND pub->>'m'<>'cre' AND par<>${Number(u.id)} THEN json_object('k','v','t',pub->>'t','l',(SELECT json_group_array(json_object('p',value->>'p','q',value->>'q','pv',0)) FROM json_each(pub,'$.l'))) ELSE pub END`;
     const [mx, rs, nl] = await env.DB.batch([
       env.DB.prepare(`SELECT COALESCE(MAX(n),0) m FROM ${T}`),
       env.DB.prepare(`SELECT n,path,CASE WHEN ${prive} THEN data ELSE ${lu} END d FROM ${T} WHERE n>? AND (CASE WHEN ${prive} THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"}${v >= 4 ? '' : " AND path NOT LIKE 'perso/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
       nonLus(env, u, pat)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.
-    return json(`{"moi":${JSON.stringify(moi(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"msg":${nl.results[0].n},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,
+    return json(`{"moi":${JSON.stringify(moi5(u))},"refus":${JSON.stringify(refus)},"encore":${encore},"msg":${nl.results[0].n},"n":${encore ? l[l.length - 1].n : Math.max(depuis, mx.results[0].m)},"objets":{${l.map(r => JSON.stringify(r.path) + ':' + r.d).join(',')}}}`,
       200, u.cookie ? { 'set-cookie': u.cookie } : {});
   },
 };
