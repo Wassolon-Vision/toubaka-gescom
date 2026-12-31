@@ -128,6 +128,8 @@ body.sur-accueil #bq{display:none}
 .dem{display:grid;gap:10px;padding:12px 0}.dem+.dem{border-top:1px solid var(--line)}
 .ct{color:var(--tb);font-weight:600}
 .tot .vg{grid-column:1/-1}.tot .vg .num{font-size:clamp(28px,8vw,38px)}.tot .vn{font-size:13px;opacity:.88}
+/* Ajouter un article depuis le panier */
+.aja{display:grid;gap:8px;padding:12px;border-radius:14px;background:var(--soft)}.aja>label{font-weight:600}.aja .list{max-height:300px;overflow-y:auto;overscroll-behavior:contain;background:var(--card)}.aja [hidden]{display:none}.aja .b3{width:auto}
 /* Inventaire, tableaux et impression en A4 */
 .ivl{cursor:text}.ivl input{width:96px;flex:none;text-align:right;font-weight:600;font-size:18px}.ipg{justify-self:end;width:auto;padding:6px 14px;display:flex;align-items:center;gap:8px}.ipg svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}#main>#z+.ipg{margin-top:4px}
 .tbl{width:100%;border-collapse:collapse;font-size:15px}.tbl th,.tbl td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}.tbl th:first-child,.tbl td:first-child{text-align:left;overflow-wrap:anywhere}.tbl th{font-weight:600;font-size:13px}.tbl tfoot td{font-weight:600}
