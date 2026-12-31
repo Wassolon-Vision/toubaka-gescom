@@ -1,4 +1,4 @@
-import { preparer, Refus } from './regles.js';
+import { droits, preparer, Refus } from './regles.js';
 
 const JOUR = 864e5, DUREE = 30 * JOUR, PAGE = 500, LOT = 150;
 const enc = new TextEncoder();
@@ -31,7 +31,8 @@ function reseau(ip) {
 const TABLES = { tbk: 'objets', creme: 'objets_creme' }, TOUTES = Object.keys(TABLES);
 const acces = u => (u.role === 'patron' ? TOUTES : TOUTES.filter(b => String(u.acces || 'tbk').split(',').includes(b)));
 const choix = a => { const l = TOUTES.filter(b => Array.isArray(a) && a.includes(b)); if (!l.length) throw new Erreur(400, 'Choisissez une boutique.'); return l.join(','); };
-const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, acc: acces(u), ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true, cr: true } : {}) });
+const sesDroits = u => { try { return u.role === 'patron' || !u.droits ? null : droits(JSON.parse(u.droits)); } catch { return null; } };
+const moi = u => ({ id: u.id, nom: u.nom, login: u.login, role: u.role, acc: acces(u), ...(sesDroits(u) ? { dr: sesDroits(u) } : {}), ...(u.role === 'patron' ? { sec: !!u.sec } : {}), ...(u.dev ? { dev: true, lim: true, cr: true } : {}) });
 // Le client utilise déjà l'application : un LEADER-TBK Group (pas le développeur) s'est connecté.
 const VENU = '(EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id) OR EXISTS(SELECT 1 FROM connus c WHERE c.user_id=users.id))';
 const SEC = 'EXISTS(SELECT 1 FROM secours WHERE user_id=users.id) sec';
@@ -40,7 +41,7 @@ async function session(req, env) {
   const j = lire(req, 'gescom');
   if (!j) throw new Erreur(401, 'Connectez-vous.');
   const jeton = await sha(j);
-  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,dev,acces,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
+  const u = await env.DB.prepare(`SELECT users.id,nom,login,role,dev,acces,droits,s.fin,s.vu,${SEC} FROM sessions s JOIN users ON users.id=s.user_id WHERE s.jeton=? AND s.fin>? AND actif=1`).bind(jeton, Date.now()).first();
   if (!u) throw new Erreur(401, 'Connectez-vous.');
   if ((u.vu || 0) < Date.now() - 36e5) await env.DB.prepare('UPDATE sessions SET vu=?,app=? WHERE jeton=?').bind(Date.now(), appareil(req), jeton).run();
   if (u.fin < Date.now() + DUREE - 7 * JOUR) { // prolonge la session d'un appareil utilisé
@@ -167,15 +168,16 @@ const R = {
   },
   async 'GET /api/equipe'(req, env) {
     await patron(req, env);
-    return json({ equipe: (await env.DB.prepare(`SELECT id,nom,login,role,dev,acces,actif,${VENU} venu FROM users ORDER BY id`).all()).results });
+    return json({ equipe: (await env.DB.prepare(`SELECT id,nom,login,role,dev,acces,droits,actif,${VENU} venu FROM users ORDER BY id`).all()).results });
   },
   async 'POST /api/equipe'(req, env, b) {
     const p = await patron(req, env);
     // Après la livraison, le développeur ne peut pas se donner un accès de patron.
     if (p.dev && b.role === 'patron' && await env.DB.prepare(`SELECT 1 x FROM users WHERE role='patron' AND dev=0 AND actif=1 AND ${VENU}`).first()) throw new Erreur(403, 'Le LEADER-TBK Group utilise déjà l’application. Lui seul peut créer un autre patron.');
+    const liste = Array.isArray(b.droits) ? JSON.stringify(droits(b.droits)) : null;
     if (b.action === 'ajouter') {
       const { login, nom } = identite(b), s = await secret(b.cle), [role, dev] = rang(b.role);
-      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,acces,sel,hash,cree) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, b.acces ? choix(b.acces) : 'tbk', s.sel, s.hash, Date.now()).run();
+      const r = await env.DB.prepare('INSERT INTO users(login,nom,role,dev,acces,droits,sel,hash,cree) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(login) DO NOTHING').bind(login, nom, role, dev, b.acces ? choix(b.acces) : 'tbk', liste, s.sel, s.hash, Date.now()).run();
       if (!r.meta.changes) throw new Erreur(409, 'Cet identifiant existe déjà.');
     } else {
       const id = Number(b.id);
@@ -187,7 +189,7 @@ const R = {
       else if (b.action === 'modifier') {
         const nom = String(b.nom || '').trim().slice(0, 60);
         if (!nom) throw new Erreur(400, 'Entrez le nom.');
-        const maj = env.DB.prepare('UPDATE users SET nom=?,role=?,dev=?,acces=COALESCE(?,acces) WHERE id=?').bind(nom, ...rang(b.role), b.acces ? choix(b.acces) : null, id);
+        const maj = env.DB.prepare('UPDATE users SET nom=?,role=?,dev=?,acces=COALESCE(?,acces),droits=COALESCE(?,droits) WHERE id=?').bind(nom, ...rang(b.role), b.acces ? choix(b.acces) : null, liste, id);
         await env.DB.batch(rang(b.role)[0] === 'patron' ? [maj] : [maj, oubli]);
       } else throw new Erreur(400, 'Action inconnue.');
     }
@@ -274,7 +276,7 @@ const R = {
       }
       const docs = [], ops = [];
       for (const [path, d] of envoi) try {
-        const { data, pub } = preparer(path, d, qui, { anciens, couts, prix, reglages, dep: bout === 'tbk' });
+        const { data, pub } = preparer(path, d, { ...qui, droits: sesDroits(u) }, { anciens, couts, prix, reglages, dep: bout === 'tbk' });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       const notes = docs.filter(d => /^(notes|perso)\//.test(d.path)).map(d => d.path);

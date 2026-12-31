@@ -265,6 +265,29 @@ test('gestion leader : seulement son auteur', async () => {
   r = await S(A, { 'perso/a2': { ty: 'fin', mt: 9, d: '2026-12-31', mf: 'Construction', t, arch: true } });
   assert.equal(r.objets['perso/a2'].arch, true); assert.equal(r.objets['perso/a2'].mf, ''); assert.equal(r.objets['perso/a2'].mt, 0);
 });
+test('droits par vendeur', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8');
+  assert.equal((await req('equipe', { action: 'ajouter', login: 'droit', nom: 'Droit', role: 'vendeur', acces: ['tbk'], cle: cle('7') }, A)).s, 200); const F = await con('droit', '7');
+  const S = async (ck, envoi, b = 'tbk') => { let r = (await req('sync', { v: 4, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 4, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const x = (await req('equipe', undefined, A)).j.equipe.find(u => u.login === 'droit'), regle = async l => assert.equal((await req('equipe', { action: 'modifier', id: x.id, nom: x.nom, role: 'vendeur', droits: l }, A)).s, 200);
+  const pr = { nom: 'Droit', pa: 7654, pv: 9000 }, hier = t - 864e5, veut = async (e, n, m) => { const r = await S(F, e); assert.equal(Object.keys(r.refus).length, n, m + JSON.stringify(r.refus)); return r; };
+  await S(A, { 'produits/dr': pr, 'reglages/boutique': { nom: 'B', non: ['cre'] }, 'ops/dra': { k: 'v', t, l: [{ p: 'dr', nm: 'D', q: 1, pv: 9000 }], m: 'esp' } });
+  const E = i => ({ ['ops/e' + i]: { k: 'm', t, p: 'dr', ty: 'appro', q: 5, pa: 1, pay: 'esp', av: 5 }, ['ops/i' + i]: { k: 'm', t, p: 'dr', ty: 'inv', q: 1 }, ['ops/p' + i]: { k: 'm', t, p: 'dr', ty: 'perte', q: -1 }, ['produits/dr' + i]: { nom: 'N' + i, pa: 3, pv: 10 }, ['ops/v' + i]: { k: 'v', t, l: [{ p: 'dr', nm: 'D', q: 1, pv: 9000 }], m: 'esp' }, ['ops/a' + i]: { k: 'a', t, ref: 'v' + i } });
+  assert.equal((await S(F, {})).moi.dr, undefined); await veut(E(1), 5, 'droits de base');
+  await regle(['prix', 'cre', 'pirate']); let r = await S(F, {}); assert.deepEqual(r.moi.dr, ['cre', 'prix']); await veut(E(2), 5, 'sans accès en plus');
+  assert.ok((await S(F, { 'ops/dd': { k: 'd', t, cat: 'x', mt: 5 } })).refus['ops/dd'], 'dépense retirée à cette personne');
+  await regle(['ent']); r = await veut(E(3), 4, 'entrées'); assert.ok(!r.refus['ops/e3']); assert.ok(!/7654|"pa"/.test(JSON.stringify(r.objets)));
+  const e = (await S(A, {})).objets['ops/e3']; assert.equal(e.pa, 7654); assert.equal(e.pay, 'hors'); assert.equal(e.av, 0); assert.equal(e.vp, 1);
+  await regle(['prod']); r = await S(F, { 'produits/dr': { nom: 'Droit', pa: 1, pv: 9500, arch: true }, 'ops/in': { k: 'm', t, p: 'dr', ty: 'init', q: 5 } }); assert.ok(!r.refus['produits/dr'] && r.refus['ops/in']);
+  const d = (await S(A, {})).objets['produits/dr']; assert.equal(d.pa, 7654); assert.equal(d.pv, 9500); assert.ok(!d.arch);
+  await regle(['inv']); r = await S(F, { 'ops/i4': { k: 'm', t, p: 'dr', ty: 'inv', q: 1 }, 'ops/p4': { k: 'm', t, p: 'dr', ty: 'perte', q: -1 }, 'ops/p5': { k: 'm', t, p: 'dr', ty: 'perte', q: 9 } }); assert.deepEqual(Object.keys(r.refus), ['ops/p5']);
+  const v = (i, q) => ({ ['ops/' + i]: { k: 'v', t: q, l: [{ p: 'dr', nm: 'D', q: 1, pv: 9500 }], m: 'esp' } });
+  await regle(['ann']); r = await S(F, { ...v('vj', t), ...v('vh', hier), 'ops/aj': { k: 'a', t, ref: 'vj' }, 'ops/ah': { k: 'a', t, ref: 'vh' }, 'ops/aa': { k: 'a', t, ref: 'dra' }, 'ops/dra': { k: 'v', t, l: [{ p: 'dr', nm: 'D', q: 1, pv: 1 }], m: 'esp' }, 'ops/ae': { k: 'a', t, ref: 'e3' } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/aa', 'ops/ae', 'ops/ah']);
+  await regle(['ent', 'prod', 'ann', 'inv']); assert.equal(Object.keys((await S(F, { 'reglages/boutique': { nom: 'Z' }, 'fourn/zz': { nom: 'Z' }, 'ops/r': { k: 'c', t, ty: 'retrait', mt: 5 } })).refus).length, 3);
+  assert.equal((await req('equipe', undefined, F)).s, 403);
+  await S(A, { 'reglages/boutique': { nom: 'B' }, 'produits/dr': { ...pr, arch: true } }); await req('equipe', { action: 'actif', id: x.id, actif: false }, A);
+});
 test('assistant : chacun sa conversation avec le LEADER-TBK Group', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7'), M = (ck, b) => req('messages', b, ck);
   assert.equal((await req('messages', {})).s, 401);

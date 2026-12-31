@@ -6,7 +6,11 @@ const idOk = v => typeof v === 'string' && ID.test(v);
 const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
 export class Refus extends Error {}
 
-const DROITS = ['cre', 'prix', 'enc', 'av', 'dep'], FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;
+// Droits de base d'un vendeur, puis accès en plus : entrées de stock, produits, annuler ses ventes du jour, inventaire et pertes
+const DROITS = ['cre', 'prix', 'enc', 'av', 'dep'], PLUS = ['ent', 'prod', 'ann', 'inv'];
+export const droits = l => (Array.isArray(l) ? [...DROITS, ...PLUS].filter(x => l.includes(x)) : null);
+const jour = t => new Date(t).toISOString().slice(0, 10);
+const FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DOCS = {
   produits: d => {
     const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
@@ -193,12 +197,15 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   const [c, id, reste] = String(path).split('/');
   exige(idOk(id) && reste === undefined && d && typeof d === 'object', 'Enregistrement incorrect');
   // Le développeur gère l'application, mais ne voit ni n'écrit les prix d'achat et l'argent du commerce.
-  const patron = user.role === 'patron', dev = patron && !!user.dev, chef = patron && !dev, interdit = x => !patron && !!reglages.non?.includes(x);
+  const patron = user.role === 'patron', dev = patron && !!user.dev, chef = patron && !dev, sien = user.droits || null;
+  const interdit = x => !patron && (sien ? !sien.includes(x) : !!reglages.non?.includes(x)), plus = x => !patron && dep && !!sien?.includes(x);
   if (c === 'ops') {
     exige(Object.hasOwn(OPS, d.k), 'Opération inconnue');
     const vise = d.k === 'a' ? anciens['ops/' + d.ref] : d; // opération annulée
     const permisDev = dev && ((d.k === 'a' && vise?.k === 'v') || (vise?.k === 'm' && ['init', 'inv', 'perte'].includes(vise.ty)));
-    if (!chef && !permisDev) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
+    const permisPlus = d.k === 'm' ? (d.ty === 'appro' && plus('ent')) || (d.ty === 'init' && d.q > 0 && plus('ent') && plus('prod')) || ((d.ty === 'inv' || (d.ty === 'perte' && d.q < 0)) && plus('inv'))
+      : d.k === 'a' && plus('ann') && vise?.k === 'v' && (vise.u ?? user.id) === user.id && jour(vise.t) === jour(nb(d.t) || 0) && maintenant - d.t < 1728e5; // sa vente, le jour même (2 jours pour envoyer sans internet)
+    if (!chef && !permisDev && !permisPlus) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (dep && d.k === 'd' && !d.em && !d.i) // dépense du commerce : son auteur la voit, pas les autres vendeurs
       || (dep && d.k === 'c' && d.ty === 'vers') // argent remis au LEADER-TBK Group
       || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au LEADER-TBK Group');
@@ -212,7 +219,8 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     // Hors LEADER-TBK Group, chacun a sa propre caisse (cv) : ses dépenses et ses versements en espèces attendent une décision.
     if (!chef && dep) { o.cv = 1; if (o.k === 'd' || o.k === 'c') o.cp = 'esp'; }
     if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
-    if (dev && o.k === 'm') { delete o.pa; if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
+    if (!chef && o.k === 'm') { delete o.pa; if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
+    if (!chef && o.ty === 'appro') { o.pay = 'hors'; o.av = 0; delete o.i; o.vp = 1; } // le LEADER-TBK Group complète le prix d'achat
     // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au LEADER-TBK Group.
     if (o.k === 'v') {
       const hd = [];
@@ -224,7 +232,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     return { data: o, pub: vueVendeur(o) };
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
-  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')), 'Réservé au LEADER-TBK Group');
+  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')) || (c === 'produits' && plus('prod')), 'Réservé au LEADER-TBK Group');
   exige(c !== 'perso' || (chef && dep), 'Réservé au LEADER-TBK Group');
   const ancien = anciens[path];
   const o = DOCS[c](d);
@@ -233,8 +241,9 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     if (ancien?.ex) o.ex = ancien.ex;
     if (d.exm && chef && !user.maint) o.ex = exercice(d.ex, ancien?.ex, maintenant);
   }
-  if (dev && c === 'produits') o.pa = Number(ancien?.pa) || 0;
+  if (!chef && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
+  if (!patron && c === 'produits') { delete o.arch; if (ancien?.arch) o.arch = true; } // un vendeur ne retire pas un produit
   if (!patron && c === 'clients') { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
     o.pl = (ancien ? ancien.pl : reglages.pl) || 0; delete o.arch; delete o.par;
     if (ancien?.par) o.par = ancien.par;
