@@ -45,10 +45,10 @@ const DOCS = {
     if (d.fin) { exige(MOIS.test(d.fin), 'Mois incorrect'); o.fin = d.fin; }
     return o;
   },
-  // Finances du LEADER-TBK Group. mt = montant du prêt, cotisation, objectif d'épargne ou limite du budget par mois.
+  // Finances du LEADER-TBK Group. mt = montant du prêt ou cotisation.
   fin: d => {
     const o = { ty: d.ty, nom: txt(d.nom, 60).trim(), mt: nb(d.mt ?? 0) };
-    exige(['pret', 'tontine', 'epargne', 'budget'].includes(o.ty) && o.nom && o.mt >= 0 && (o.mt > 0 || o.ty === 'epargne'), 'Finances : fiche incomplète');
+    exige(['pret', 'tontine'].includes(o.ty) && o.nom && o.mt > 0, 'Finances : fiche incomplète');
     if (o.ty === 'pret') { o.tot = nb(d.tot); exige(o.tot >= o.mt, 'Total à rembourser incorrect'); if (DATE.test(d.ech)) o.ech = d.ech; }
     if (o.ty === 'tontine') { o.fr = d.fr; o.nb = nb(d.nb); o.deb = d.deb; exige(['j', 's', 'm'].includes(o.fr) && Number.isInteger(o.nb) && o.nb > 0 && o.nb <= 1000 && DATE.test(o.deb), 'Tontine incorrecte'); }
     return o;
@@ -60,6 +60,25 @@ const DOCS = {
     if (d.arch === true) return { ...o, mt: 0, mf: '' }; // supprimée : le montant et le motif sont effacés
     exige(o.mt > 0 && (o.ty === 'paie' || o.mf), 'Gestion leader : montant ou motif manquant');
     if (o.ty === 'paie') { exige(MOIS.test(d.mo), 'Mois incorrect'); o.mo = d.mo; }
+    return o;
+  },
+  /* Budget et épargne du leader : argent personnel, privé comme la gestion leader.
+     mois = budget d'un mois : mt total, ep épargne prévue, l lignes { i numéro, n nom, m prévu }.
+     dep = dépense notée sur la ligne i ('' = autre), ep = argent mis de côté (hb : épargné avant, hors budget), ret = retrait de l'épargne. */
+  bud: d => {
+    if (d.ty === 'mois') {
+      const o = { ty: 'mois', mo: d.mo, mt: nb(d.mt), ep: nb(d.ep ?? 0), l: [] };
+      exige(MOIS.test(o.mo) && o.mt > 0 && o.ep >= 0 && Array.isArray(d.l) && d.l.length <= 60, 'Budget incorrect');
+      for (const x of d.l) { const y = { i: x?.i, n: txt(x?.n, 60).trim(), m: nb(x?.m) }; exige(idOk(y.i) && y.n && y.m >= 0, 'Ligne du budget incorrecte'); o.l.push(y); }
+      exige(new Set(o.l.map(x => x.i)).size === o.l.length && o.l.reduce((s, x) => s + x.m, o.ep) <= o.mt, 'Les lignes dépassent le total du budget');
+      return o;
+    }
+    const o = { ty: d.ty, mt: nb(d.mt), d: d.d, mf: txt(d.mf, 80).trim(), t: nb(d.t) };
+    exige(['dep', 'ep', 'ret'].includes(o.ty) && o.t > 0 && minuit(o.d) > 0, 'Budget : ligne incorrecte');
+    if (d.arch === true) return { ...o, mt: 0, mf: '' };
+    exige(o.mt > 0 && (o.ty !== 'dep' || !d.i || idOk(d.i)), 'Budget : montant incorrect');
+    if (o.ty === 'dep' && d.i) o.i = d.i;
+    if (o.ty === 'ep' && d.hb === true) o.hb = true;
     return o;
   },
   // Bloc-notes : privé, seul son auteur le reçoit (voir la lecture dans index.js).
@@ -233,7 +252,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
   if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')) || (c === 'produits' && plus('prod')), 'Réservé au LEADER-TBK Group');
-  exige(c !== 'perso' || (chef && dep), 'Réservé au LEADER-TBK Group');
+  exige((c !== 'perso' && c !== 'bud') || (chef && dep), 'Réservé au LEADER-TBK Group');
   const ancien = anciens[path];
   const o = DOCS[c](d);
   if (c === 'reglages' && (dev || user.maint)) { delete o.sc; if (ancien?.sc) o.sc = ancien.sc; } // seul le LEADER-TBK Group change le code de sécurité
@@ -250,7 +269,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     if (ancien?.arch) o.arch = true;
   }
   let pub = o;
-  if (c === 'fourn' || c === 'emp' || c === 'fin' || c === 'notes' || c === 'perso') pub = null;
+  if (c === 'fourn' || c === 'emp' || c === 'fin' || c === 'notes' || c === 'perso' || c === 'bud') pub = null;
   if (o.ex) pub = { ...o, ex: { ...o.ex, cl: (o.ex.cl || []).map(({ b, ...x }) => x) } };
   if (c === 'produits') { pub = { ...o }; delete pub.pa; }
   return { data: o, pub };

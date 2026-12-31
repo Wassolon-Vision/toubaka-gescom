@@ -251,6 +251,18 @@ test('finances : patron seulement', async () => {
   assert.equal((await S(F, {})).objets['notes/n1'].tx, 'note de Fatou');
   assert.equal((await S(F, { 'notes/n1': { ti: '', tx: '', t, arch: true } })).objets['notes/n1'].arch, true);
 });
+test('budget personnel : seulement son auteur, montants contrôlés', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi, v = 6, b = 'tbk') => { let r = (await req('sync', { v, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const M = { ty: 'mois', mo: '2027-01', mt: 5088123, ep: 1000000, l: [{ i: 'a', n: 'Nourriture', m: 1500000 }, { i: 'b', n: 'École', m: 500000 }] }, E = { ty: 'ep', mt: 688321, d: '2027-01-05', mf: '', t };
+  let r = await S(A, { 'bud/m1': M, 'bud/e1': E, 'bud/d1': { ty: 'dep', mt: 5, d: '2027-01-05', i: 'a', t }, 'bud/h1': { ...E, hb: true }, 'bud/x1': { ...M, ep: 4000000 }, 'bud/x2': { ...M, mo: '2027-13' }, 'bud/x3': { ...M, l: [M.l[0], M.l[0]] }, 'bud/x4': { ...E, mt: -1 }, 'bud/x5': { ...E, d: '2027-02-31' }, 'bud/x6': { ...M, l: [{ i: 'a', n: '', m: 1 }] }, 'fin/vb': { ty: 'budget', nom: 'Loyer', mt: 5 } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['bud/x1', 'bud/x2', 'bud/x3', 'bud/x4', 'bud/x5', 'bud/x6', 'fin/vb']);
+  assert.deepEqual(r.objets['bud/m1'], M); assert.equal(r.objets['bud/h1'].hb, true); assert.equal(r.objets['bud/d1'].i, 'a');
+  assert.ok(!(await S(A, {}, 5)).objets['bud/m1'], 'ancienne version');
+  for (const ck of [D, F]) { r = await S(ck, { 'bud/m1': { ...M, mt: 9088123 }, 'bud/z': E }); assert.equal(Object.keys(r.refus).length, 2); assert.ok(!/088123|688321/.test(JSON.stringify(r.objets))); }
+  assert.ok((await S(D, { 'bud/c': E }, 6, 'creme')).refus['bud/c'], 'pas à la Crémerie');
+  r = await S(A, { 'bud/e1': { ...E, arch: true } }); assert.equal(r.objets['bud/e1'].mt, 0); assert.equal(r.objets['bud/m1'].mt, 5088123);
+});
 test('gestion leader : seulement son auteur', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
   const S = async (ck, envoi, v = 4, b = 'tbk') => { let r = (await req('sync', { v, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
@@ -293,8 +305,8 @@ test('voir toute la gestion : lecture seule, donné par le LEADER-TBK Group seul
   for (const [login, role, k] of [['voit', 'vendeur', '7'], ['techno', 'dev', '6']]) assert.equal((await req('equipe', { action: 'ajouter', login, nom: login, role, acces: ['tbk'], cle: cle(k), droits: ['cre', 'voir'] }, A)).s, 200);
   const F = await con('voit', '7'), D = await con('techno', '6'), id = (await req('equipe', undefined, A)).j.equipe.find(u => u.login === 'voit').id;
   const S = async (ck, envoi, v = 5) => { let r = (await req('sync', { v, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
-  await S(A, { 'produits/vo': { nom: 'Vo', pa: 8123, pv: 9000 }, 'ops/vo1': { k: 'd', t, cat: 'Loyer', mt: 8124 }, 'emp/vo': { nom: 'Emp', hs: { '2026-12': 8125 } }, 'notes/vo': { ti: 'secret8126', tx: 'x', t }, 'perso/vo': { ty: 'autre', d: '2026-12-01', mt: 8127, mf: 'x' }, 'ops/vo2': { k: 'c', t, ty: 'apport', mt: 8128 } });
-  let r = await S(F, {}), x = JSON.stringify(r.objets); assert.ok(r.moi.dr.includes('voir')); for (const n of ['8123', '8124', '8125', '8128']) assert.ok(x.includes(n), n); assert.ok(!/8126|8127/.test(x), 'notes et argent personnel cachés');
+  await S(A, { 'produits/vo': { nom: 'Vo', pa: 8123, pv: 9000 }, 'ops/vo1': { k: 'd', t, cat: 'Loyer', mt: 8124 }, 'emp/vo': { nom: 'Emp', hs: { '2026-12': 8125 } }, 'notes/vo': { ti: 'secret8126', tx: 'x', t }, 'bud/vo': { ty: 'ep', mt: 8129, d: '2026-12-01', t }, 'perso/vo': { ty: 'autre', d: '2026-12-01', mt: 8127, mf: 'x' }, 'ops/vo2': { k: 'c', t, ty: 'apport', mt: 8128 } });
+  let r = await S(F, {}), x = JSON.stringify(r.objets); assert.ok(r.moi.dr.includes('voir')); for (const n of ['8123', '8124', '8125', '8128']) assert.ok(x.includes(n), n); assert.ok(!/8126|8127|8129/.test(x), 'notes et argent personnel cachés');
   r = await S(F, {}, 4); assert.ok(!r.moi.dr.includes('voir')); assert.ok(!/812[3-8]/.test(JSON.stringify(r.objets)), 'ancienne version');
   r = await S(F, { 'produits/vo': { nom: 'Z', pa: 1, pv: 1 }, 'ops/vo3': { k: 'a', t, ref: 'vo1' }, 'ops/vo4': { k: 'c', t, ty: 'retrait', mt: 5 }, 'emp/vo': { nom: 'Z', hs: { '2026-12': 1 } }, 'reglages/boutique': { nom: 'Z' } }); assert.equal(Object.keys(r.refus).length, 5);
   assert.ok(!/8123|8124/.test(JSON.stringify((await S(D, {})).objets)), 'le développeur ne voit pas plus');

@@ -223,7 +223,7 @@ const R = {
     if (!(await egal(await sha(x.sel + b.cle), x.hash))) { await rate(env, f); throw new Erreur(403, 'Mot de passe incorrect.'); }
     const raz = Date.now(), T = TABLES[TOUTES.includes(b.b) ? b.b : 'tbk'];
     await env.DB.batch([
-      env.DB.prepare(b.quoi === 'ops' ? `DELETE FROM ${T} WHERE path LIKE 'ops/%'` : `DELETE FROM ${T} WHERE path<>'reglages/boutique' AND path NOT LIKE 'notes/%' AND path NOT LIKE 'perso/%'`),
+      env.DB.prepare(b.quoi === 'ops' ? `DELETE FROM ${T} WHERE path LIKE 'ops/%'` : `DELETE FROM ${T} WHERE path<>'reglages/boutique' AND path NOT LIKE 'notes/%' AND path NOT LIKE 'perso/%' AND path NOT LIKE 'bud/%'`),
       env.DB.prepare(`UPDATE ${T} SET data=json_remove(data,'$.ex.cl'),pub=json_remove(pub,'$.ex.cl') WHERE path='reglages/boutique'`),
       env.DB.prepare(`INSERT OR REPLACE INTO ${T}(path,data,pub,par,recu) VALUES('systeme/raz',?,NULL,?,?)`).bind(String(raz), u.id, raz)]);
     return json({ raz });
@@ -288,7 +288,7 @@ const R = {
         const { data, pub } = preparer(path, d, { ...qui, droits: sesDroits(u) }, { anciens, couts, prix, reglages, dep: bout === 'tbk' });
         (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
-      const notes = docs.filter(d => /^(notes|perso)\//.test(d.path)).map(d => d.path);
+      const notes = docs.filter(d => /^(notes|perso|bud)\//.test(d.path)).map(d => d.path);
       if (notes.length) { // personne n'écrit dans le bloc-notes ni dans l'argent personnel d'un autre
         const { results } = await env.DB.prepare(`SELECT path FROM ${T} WHERE par<>? AND path IN (SELECT value FROM json_each(?))`).bind(u.id, JSON.stringify(notes)).all();
         for (const { path } of results) { refus[path] = 'Cette ligne appartient à une autre personne.'; docs.splice(docs.findIndex(d => d.path === path), 1); }
@@ -300,16 +300,16 @@ const R = {
       if (ops.length) lot.push(ins('', 'ON CONFLICT(path) DO NOTHING', ops));
       if (lot.length) await env.DB.batch(lot);
     }
-    // Une ancienne version de l'application ne connaît pas les employés (v2), les finances ni les notes (v3), la gestion leader (v4).
+    // Une ancienne version de l'application ne connaît pas les employés (v2), les finances ni les notes (v3), la gestion leader (v4), le budget personnel (v6).
     const depuis = Math.max(0, Number(b.depuis) || 0), col = chef || voir ? 'data' : 'pub';
     const pat = estPatron(u);
-    // Lignes privées : les notes, la gestion leader, et les dépenses pour qui n'est pas patron. Seul leur auteur les reçoit.
-    const prive = "path LIKE 'notes/%' OR path LIKE 'perso/%'" + (chef || voir || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
+    // Lignes privées : les notes, la gestion leader, le budget personnel, et les dépenses pour qui n'est pas patron. Seul leur auteur les reçoit.
+    const prive = "path LIKE 'notes/%' OR path LIKE 'perso/%' OR path LIKE 'bud/%'" + (chef || voir || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
     // Un vendeur ne reçoit des ventes des autres que les quantités, pour le stock. Les ventes à crédit restent entières : tous encaissent les dettes.
     const lu = u.role === 'patron' || voir || bout !== 'tbk' ? col : `CASE WHEN path LIKE 'ops/%' AND pub->>'k'='v' AND pub->>'m'<>'cre' AND par<>${Number(u.id)} THEN json_object('k','v','t',pub->>'t','l',(SELECT json_group_array(json_object('p',value->>'p','q',value->>'q','pv',0)) FROM json_each(pub,'$.l'))) ELSE pub END`;
     const [mx, rs, nl] = await env.DB.batch([
       env.DB.prepare(`SELECT COALESCE(MAX(n),0) m FROM ${T}`),
-      env.DB.prepare(`SELECT n,path,CASE WHEN ${prive} THEN data ELSE ${lu} END d FROM ${T} WHERE n>? AND (CASE WHEN ${prive} THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"}${v >= 4 ? '' : " AND path NOT LIKE 'perso/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
+      env.DB.prepare(`SELECT n,path,CASE WHEN ${prive} THEN data ELSE ${lu} END d FROM ${T} WHERE n>? AND (CASE WHEN ${prive} THEN par=? ELSE ${col} IS NOT NULL END) AND path<>'systeme/raz'${v >= 2 ? '' : " AND path NOT LIKE 'emp/%'"}${v >= 3 ? '' : " AND path NOT LIKE 'fin/%' AND path NOT LIKE 'notes/%'"}${v >= 4 ? '' : " AND path NOT LIKE 'perso/%'"}${v >= 6 ? '' : " AND path NOT LIKE 'bud/%'"} ORDER BY n LIMIT ${PAGE}`).bind(depuis, u.id),
       nonLus(env, u, pat)]);
     const l = rs.results, encore = l.length === PAGE;
     // Texte assemblé sans relire le JSON : économise le temps de calcul.

@@ -144,3 +144,5 @@ body.sur-accueil #bq{display:none}
 
 #b-lv{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 16px;background:var(--soft);color:var(--ink,inherit);border-bottom:1px solid var(--line)}#b-lv[hidden]{display:none}#b-lv button{min-height:44px;padding:0 18px;border:1px solid var(--blue);border-radius:10px;background:none;color:var(--blue);font:inherit;font-weight:600}.lvb{width:100%;margin-bottom:14px}
 body.lv :is(#main,#dlg) button[data-a]:not(.it,[data-a=recu],[data-a=imp],[data-a=imp4],[data-a=impO],[data-a=impD],[data-a=impP],[data-a=impB],[data-a=impB4],[data-a=img],[data-a=piece],[data-a=anop],[data-a=ancr],[data-a=tier],[data-a=fiche],[data-a=sem],[data-a=emp],[data-a=fin],[data-a=affil],[data-a=cvend],[data-a=ivA],[data-a=ferme],[data-a=gauche],[data-a=lv],[data-a=bout],[data-a=exR],[data-a=deux]),body.lv :is(#main,#dlg) :is([data-v=vendre],[data-v=decais],[data-v=st-appro],[data-v=st-perte],[data-v=st-inv],[data-v=st-cmp],[data-v=fi-lead]){display:none}
+
+.bgr{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr) 44px;gap:8px;align-items:center}.bgr input{min-width:0}
