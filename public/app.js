@@ -141,7 +141,7 @@ function voirEtat(){const n=Object.keys(S.dirty).length,x=Object.keys(S.refus).l
   $('etat').textContent=!S.moi?'Gestion de commerce':!sauveLocal?'Attention : mémoire du téléphone pleine':etat==='porte'?'Reconnexion nécessaire':x?x+' enregistrement'+(x>1?'s refusés':' refusé'):etat==='erreur'?'Serveur indisponible, nouvel essai bientôt':n?(etat==='attente'?'Hors connexion : '+n+' à envoyer':'Envoi en cours…'):etat==='attente'?'Hors connexion':etat==='ok'?'Enregistré en ligne':'Connexion…'}
 const alertes=()=>{const l=Object.entries(S.refus);return aClore()+(l.length?`<div class="alerte"><b>${l.length} enregistrement${l.length>1?'s':''} non accepté${l.length>1?'s':''} par le serveur</b>${[...new Set(l.map(x=>x[1]))].slice(0,4).map(m=>`<span>${esc(m)}</span>`).join('')}<button class="b3" data-a="reessai">Réessayer</button></div>`:'')};
 addEventListener('online',()=>synchro());addEventListener('focus',()=>synchro());
-setInterval(()=>{if(S.moi&&(document.visibilityState==='visible'||Object.keys(S.dirty).length))synchro()},30000);
+setInterval(()=>{if(S.moi&&(document.visibilityState==='visible'||Object.keys(S.dirty).length))synchro()},10000);
 
 /* ---- Outils d'affichage ---- */
 const MSG=$('msg');let mt;const dire=t=>{($('dlg').open?$('dlg'):document.body).append(MSG);MSG.textContent=t;clearTimeout(mt);mt=setTimeout(()=>MSG.textContent='',3800)};
@@ -674,9 +674,12 @@ const COMPTE={
  async fz(v){const l=S.moi.login;fortR(S.moi.role,v('mdp'),l,S.moi.nom);await api('motdepasse',{ancien:await deriver(l,v('anc')),cle:await deriver(l,v('mdp'))});ferme();dire('Mot de passe changé.')}};
 async function envoyer(f){const b=f.querySelector('button:not([type=button])'),e=f.querySelector('[role=alert]');b.disabled=true;e.textContent='';try{await COMPTE[f.id](n=>$('f-'+n).value,f)}catch(x){e.textContent=x.message}b.disabled=false}
 let attenteSW=null;
-function horsLigne(){const s=navigator.serviceWorker;if(!s)return;const avait=!!s.controller;s.addEventListener('controllerchange',()=>{if(avait)location.reload()});
-  s.register('/sw.js').then(r=>{const pret=()=>{if(r.waiting&&s.controller&&!$('b-maj')){attenteSW=r.waiting;const d=document.createElement('button');d.id='b-maj';d.className='b1';d.dataset.a='maj';d.textContent='Nouvelle version : mettre à jour';d.style='width:100%;border-radius:0';$('main').before(d)}};
-    pret();r.addEventListener('updatefound',()=>r.installing?.addEventListener('statechange',pret));setInterval(()=>r.update().catch(()=>{}),36e5)}).catch(()=>{})}
+let majMoi=false,regSW=null;
+function horsLigne(){const s=navigator.serviceWorker;if(!s)return;const avait=!!s.controller;s.addEventListener('controllerchange',()=>{if(!avait)return;const D=$('dlg');if(D.open&&!majMoi)D.addEventListener('close',()=>location.reload(),{once:true});else location.reload()});
+  let touche=false;for(const t of['pointerdown','keydown'])addEventListener(t,()=>{touche=true},{once:true,capture:true});
+  s.register('/sw.js').then(r=>{regSW=r;const pret=()=>{if(r.waiting&&s.controller&&!$('b-maj')){attenteSW=r.waiting;if(!touche&&performance.now()<8000)return attenteSW.postMessage('maj'); // à l'ouverture, rien n'est commencé : mise à jour sans rien demander
+      const d=document.createElement('button');d.id='b-maj';d.className='b1';d.dataset.a='maj';d.textContent='Nouvelle version : mettre à jour';d.style='width:100%;border-radius:0';$('main').before(d)}};
+    pret();r.addEventListener('updatefound',()=>r.installing?.addEventListener('statechange',pret));let vu=Date.now();const voir=()=>{if(document.visibilityState==='visible'&&Date.now()-vu>6e4){vu=Date.now();r.update().catch(()=>{})}};setInterval(voir,3e5);document.addEventListener('visibilitychange',voir);addEventListener('focus',voir);addEventListener('online',voir)}).catch(()=>{})}
 async function demarrer(){horsLigne();
   // Un seul onglet à la fois : deux copies locales pourraient s'écraser.
   if(navigator.locks&&!await new Promise(o=>navigator.locks.request('gescom',{signal:AbortSignal.timeout(2500)},()=>{o(true);return new Promise(()=>{})}).catch(()=>o(false)))){$('etat').textContent='Déjà ouvert';$('main').innerHTML=`<div class="list">${vide('GESCOM est déjà ouvert dans un autre onglet. Fermez-le, puis rechargez cette page.')}</div>`;return}
@@ -766,7 +769,7 @@ const A={ferme,voirM(i,b){const v=$('f-mdp').type==='password';for(const x of b.
  async autres(){try{listeApp(await api('appareils',{}));dire('Les autres appareils sont déconnectés.')}catch(e){dire(e.message)}},
  bout(i){changer(i)},cr(i,b){formCreme(b.dataset.t)},ancr(i,b){const t=b.dataset.t,o=C.ops[t].find(x=>x.id===i);if(!o)return;if(o.an||o.t<clos()||!patron())return piece(o);oui(t==='v'?'Annuler cette vente ?':'Annuler cet achat ?',`${gnf(t==='v'?o.tot:o.mt)}, le ${dc(o.t)}. Le bénéfice sera corrigé.`,'ancr2',i,'Oui, annuler',t);avecPiece(o)},ancr2(i,b){const o=C.ops[b.dataset.t].find(x=>x.id===i);if(o&&!o.an&&!fige(o))op({k:'a',t:Date.now(),ref:i});ferme();fini();dire('Annulé.')},deux(){aller('bilan2')},async sortir(){let n=0;for(const b in BOUT){const l=b===bout?S:await lireL(cle(S.moi.id,b));if(l)n+=Object.keys(l.dirty).length+Object.keys(l.refus).length}oui('Se déconnecter ?',n?`<b class="to">${n} enregistrement(s) ne sont pas encore en ligne et seront perdus.</b> Attendez d’avoir internet avant de vous déconnecter.`:'Vos données restent en ligne. Elles seront retirées de cet appareil.','sortir2','','Oui, me déconnecter')},
  async sortir2(){try{await api('deconnexion',{})}catch(e){if(e.hors)return dire('Il faut internet pour se déconnecter.')}const i=S.moi.id;S=neuf(null);for(const b in BOUT)await ecrireL(cle(i,b));await ecrireL('qui');location.reload()},
- maj(){attenteSW?.postMessage('maj')}
+ maj(i,b){const w=regSW?.waiting||attenteSW;if(!w)return location.reload();majMoi=true;b.textContent='Mise à jour en cours…';b.disabled=true;w.postMessage('maj')}
 };
 /* ---- Code de sécurité ---- choisi par le LEADER-TBK Group, demandé avant d'enregistrer. Il protège l'écran : le serveur vérifie toujours les droits du compte.
    L'action est arrêtée ici, avant les autres écouteurs, puis rejouée quand le code est bon. */
