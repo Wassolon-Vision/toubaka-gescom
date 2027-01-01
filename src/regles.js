@@ -2,6 +2,7 @@
 const txt = (v, max = 120) => (typeof v === 'string' ? v.slice(0, max) : typeof v === 'number' ? String(v) : '');
 const nb = v => { const n = Number(v); return Number.isFinite(n) && Math.abs(n) < 1e13 ? n : NaN; };
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
+const pourcent = v => { const n = nb(v); exige(n >= 0 && n <= 1000, 'Pourcentage incorrect'); return n; };
 const idOk = v => typeof v === 'string' && ID.test(v);
 const exige = (ok, raison) => { if (!ok) throw new Refus(raison); };
 export class Refus extends Error {}
@@ -49,7 +50,10 @@ const DOCS = {
   fin: d => {
     const o = { ty: d.ty, nom: txt(d.nom, 60).trim(), mt: nb(d.mt ?? 0) };
     exige(['pret', 'tontine'].includes(o.ty) && o.nom && o.mt > 0, 'Finances : fiche incomplète');
-    if (o.ty === 'pret') { o.tot = nb(d.tot); exige(o.tot >= o.mt, 'Total à rembourser incorrect'); if (DATE.test(d.ech)) o.ech = d.ech; }
+    if (o.ty === 'pret') { // tx = pourcentage d'intérêt, compté une fois sur le montant ; un ancien prêt n'a que son total
+      if (d.tx !== undefined) { o.tx = pourcent(d.tx); o.tot = o.mt + Math.round(o.mt * o.tx / 100); } else o.tot = nb(d.tot);
+      exige(o.tot >= o.mt, 'Total à rembourser incorrect'); if (DATE.test(d.ech)) o.ech = d.ech;
+    }
     if (o.ty === 'tontine') { o.fr = d.fr; o.nb = nb(d.nb); o.deb = d.deb; exige(['j', 's', 'm'].includes(o.fr) && Number.isInteger(o.nb) && o.nb > 0 && o.nb <= 1000 && DATE.test(o.deb), 'Tontine incorrecte'); }
     return o;
   },
@@ -195,6 +199,7 @@ const OPS = {
   f: d => {
     const o = { i: d.i, mt: nb(d.mt), cp: d.cp === 'hors' ? 'hors' : compte(d.cp), note: txt(d.note) };
     exige(idOk(d.i) && !Number.isNaN(o.mt) && o.mt !== 0, 'Mouvement incorrect');
+    if (d.aj) { exige(o.mt > 0, 'Mouvement incorrect'); o.aj = 1; o.tx = pourcent(d.tx); } // prêt augmenté, avec son propre pourcentage
     return o;
   },
   a: d => { exige(idOk(d.ref), 'Annulation incorrecte'); return { ref: d.ref }; },

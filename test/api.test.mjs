@@ -449,6 +449,15 @@ test('modifier une opération : une seule fois, auteur et date gardés', async (
   await S(F, { 'ops/mf1': { k: 'd', t, cat: 'X', mt: 70 } }); r = await S(A, { 'ops/mf2': { k: 'd', t, cat: 'X', mt: 71, cp: 'mm', rp: 'mf1', rt: t } });
   const f = (await S(F, {})).objets['ops/mf2']; assert.equal(f.mt, 71); assert.equal(f.cp, 'esp'); assert.ok(!(await S(D, {})).objets['ops/mf2']);
 });
+test('prêt : pourcentage calculé, prêt augmenté', async () => {
+  const ck = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
+  const S = async envoi => { let r = (await req('sync', { v: 6, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 6, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  const g = x => ({ ty: 'pret', nom: 'MTD', mt: 1000, ...x }), f = x => ({ k: 'f', t, i: 'pr1', mt: 200, cp: 'hors', aj: 1, tx: 5, ...x });
+  const r = await S({ 'fin/pr1': g({ tx: 12.5, tot: 9 }), 'fin/pr2': g({ tot: 1100 }), 'fin/pr3': g({ tx: -1 }), 'fin/pr4': g({ tx: 'x' }), 'ops/pf1': f(), 'ops/pf2': f({ mt: -5 }), 'ops/pf3': f({ tx: undefined }), 'ops/pf4': f({ aj: undefined, tx: undefined }) });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['fin/pr3', 'fin/pr4', 'ops/pf2', 'ops/pf3']);
+  assert.equal(r.objets['fin/pr1'].tot, 1125); assert.equal(r.objets['fin/pr2'].tot, 1100); assert.equal('tx' in r.objets['fin/pr2'], false);
+  assert.equal(r.objets['ops/pf1'].tx, 5); assert.equal(r.objets['ops/pf4'].aj, undefined);
+});
 test('modification demandée par un vendeur : le LEADER-TBK Group décide', async () => {
   const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
   const S = async (ck, envoi, b = 'tbk') => { let r = (await req('sync', { v: 6, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 6, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
