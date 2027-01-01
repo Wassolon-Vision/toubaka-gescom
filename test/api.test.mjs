@@ -296,7 +296,7 @@ test('droits par vendeur', async () => {
   const v = (i, q) => ({ ['ops/' + i]: { k: 'v', t: q, l: [{ p: 'dr', nm: 'D', q: 1, pv: 9500 }], m: 'esp' } });
   await regle(['ann']); r = await S(F, { ...v('vj', t), ...v('vh', hier), 'ops/aj': { k: 'a', t, ref: 'vj' }, 'ops/ah': { k: 'a', t, ref: 'vh' }, 'ops/aa': { k: 'a', t, ref: 'dra' }, 'ops/dra': { k: 'v', t, l: [{ p: 'dr', nm: 'D', q: 1, pv: 1 }], m: 'esp' }, 'ops/ae': { k: 'a', t, ref: 'e3' } });
   assert.deepEqual(Object.keys(r.refus).sort(), ['ops/aa', 'ops/ae', 'ops/ah']);
-  r = await S(F, { ...v('vm', t), 'ops/vm2': { ...v('q', t)['ops/q'], rp: 'vm', rt: t }, ...v('vn', hier), 'ops/vn2': { ...v('q', hier)['ops/q'], rp: 'vn', rt: t }, 'ops/vo2': { ...v('q', t)['ops/q'], rp: 'mw4', rt: t } }); assert.deepEqual(Object.keys(r.refus).sort(), ['ops/vn2', 'ops/vo2']);
+  r = await S(F, { ...v('vm', t), 'ops/vm2': { ...v('q', t)['ops/q'], rp: 'vm', rt: t }, ...v('vn', hier), 'ops/vn2': { ...v('q', hier)['ops/q'], rp: 'vn', rt: t }, 'ops/vo2': { ...v('q', t)['ops/q'], rp: 'mw4', rt: t } }); assert.deepEqual(Object.keys(r.refus).sort(), ['ops/vm2', 'ops/vn2', 'ops/vo2']);
   await regle(['ent', 'prod', 'ann', 'inv']); assert.equal(Object.keys((await S(F, { 'reglages/boutique': { nom: 'Z' }, 'fourn/zz': { nom: 'Z' }, 'ops/r': { k: 'c', t, ty: 'retrait', mt: 5 } })).refus).length, 3);
   assert.equal((await req('equipe', undefined, F)).s, 403);
   await S(A, { 'reglages/boutique': { nom: 'B' }, 'produits/dr': { ...pr, arch: true } }); await req('equipe', { action: 'actif', id: x.id, actif: false }, A);
@@ -430,7 +430,7 @@ test('modifier une opération : une seule fois, auteur et date gardés', async (
   const V = q => ({ k: 'v', t, m: 'esp', n: 'M1', l: [{ p: 'pmo', nm: 'M', q, pv: 100 }] });
   await S(A, { 'produits/pmo': { nom: 'Mod', pa: 60, pv: 100 } });
   const r0 = await S(F, { 'ops/mv1': V(5) }), un = r0.objets['ops/mv1'].u;
-  let r = await S(F, { 'ops/mvx': { ...V(3), rp: 'mv1', rt: t + 5 } }); assert.match(r.refus['ops/mvx'], /Réservé/); // sans l'accès
+  let r = await S(F, { 'ops/mvx': { ...V(3), rp: 'mv1', rt: t + 5 } }); assert.match(r.refus['ops/mvx'], /doit la valider/);
   await S(A, { 'produits/pmo': { nom: 'Mod', pa: 75, pv: 100 } });
   r = await S(A, { 'ops/mv2': { ...V(3), t: t - 9, rp: 'mv1', rt: t + 5 } });
   assert.deepEqual(r.refus, {}); const n = r.objets['ops/mv2'];
@@ -448,4 +448,16 @@ test('modifier une opération : une seule fois, auteur et date gardés', async (
   r = await S(A, { 'ops/mw3': { ...V(6), rp: 'mw2', rt: t + 1 }, 'ops/mw4': { ...V(7), rp: 'mw3', rt: t + 2 }, 'ops/mw5': { ...V(8), rp: 'mw3', rt: t + 3 } }); assert.deepEqual(Object.keys(r.refus), ['ops/mw5']);
   await S(F, { 'ops/mf1': { k: 'd', t, cat: 'X', mt: 70 } }); r = await S(A, { 'ops/mf2': { k: 'd', t, cat: 'X', mt: 71, cp: 'mm', rp: 'mf1', rt: t } });
   const f = (await S(F, {})).objets['ops/mf2']; assert.equal(f.mt, 71); assert.equal(f.cp, 'esp'); assert.ok(!(await S(D, {})).objets['ops/mf2']);
+});
+test('modification demandée par un vendeur : le LEADER-TBK Group décide', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi, b = 'tbk') => { let r = (await req('sync', { v: 6, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 6, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const V = q => ({ k: 'v', t, m: 'esp', n: 'Z1', l: [{ p: 'pmo', nm: 'M', q, pv: 100, pa: 1 }] }), z = (ref, o) => ({ k: 'z', t, ref, o });
+  await S(A, { 'ops/qza': V(9), 'ops/qzd': { k: 'd', t, cat: 'X', mt: 5 } });
+  let r = await S(F, { 'ops/qzv': V(5), 'ops/qz1': z('qzv', V(3)), 'ops/qz2': z('qza', V(1)), 'ops/qz3': z('qzd', { k: 'd', cat: 'X', mt: 1 }), 'ops/qz4': z('qzv', { k: 'd', cat: 'X', mt: 1 }), 'ops/qz5': z('qzv', { ...V(1), l: [] }), 'ops/qz6': z('qzv'), 'ops/qz7': { k: 'j', t, ref: 'qz1', ok: true }, 'ops/qz8': { ...V(3), rp: 'qzv', rt: t, dm: 'qz1' } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/qz2', 'ops/qz3', 'ops/qz4', 'ops/qz5', 'ops/qz6', 'ops/qz7', 'ops/qz8']);
+  assert.equal(r.objets['ops/qz1'].o.l[0].q, 3); assert.ok(!('pa' in r.objets['ops/qz1'].o.l[0]));
+  assert.ok(!(await S(D, {})).objets['ops/qz1'], 'pas pour le développeur'); assert.ok((await S(D, { 'ops/qz9': z('qzv', V(2)) })).refus['ops/qz9']);
+  r = await S(A, { 'ops/qzw': { ...V(3), rp: 'qzv', rt: t, dm: 'qz1' } }); assert.deepEqual(r.refus, {}); assert.ok(r.objets['ops/qz1']);
+  r = await S(F, {}); assert.equal(r.objets['ops/qzw'].dm, 'qz1'); assert.equal(r.objets['ops/qzw'].u, r.objets['ops/qzv'].u); assert.equal(r.objets['ops/qzvm'], undefined);
 });

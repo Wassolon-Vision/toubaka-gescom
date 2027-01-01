@@ -278,7 +278,7 @@ const R = {
       let anciens = {}, couts = {}, prix = {}, reglages = {}, base = [];
       { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
-        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j') lire.add('ops/' + d.ref); if (d?.rp) lire.add('ops/' + d.rp); if (chef && !u.dev) continue; if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
+        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j' || d?.k === 'z') lire.add('ops/' + d.ref); if (d?.rp) lire.add('ops/' + d.rp); if (chef && !u.dev) continue; if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare(`SELECT path,data FROM ${T} WHERE path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...lire])).all();
         for (const [p, d] of envoi) if (p.startsWith('ops/')) anciens[p] = d;
         for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; base.push(r.path); if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
@@ -288,8 +288,8 @@ const R = {
       if (rps.length) {
         const { results } = await env.DB.prepare(`SELECT data->>'ref' ref,data->>'rp' rp FROM ${T} WHERE path LIKE 'ops/%' AND data->>'k'='a' AND data->>'ref' IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(rps)).all();
         for (const r of results) if (!pris[r.ref] || r.rp) pris[r.ref] = r.rp || 'annulée';
-        for (const r of base) vises[r] = anciens[r];
       }
+      for (const r of base) vises[r] = anciens[r];
       for (const [path, d] of envoi) try {
         const { data, pub } = preparer(path, d, { ...qui, droits: sesDroits(u) }, { anciens, couts, prix, reglages, dep: bout === 'tbk', vises, pris });
         if (!path.startsWith('ops/')) { docs.push({ path, par: u.id, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) }); continue; }
@@ -316,7 +316,7 @@ const R = {
     const depuis = Math.max(0, Number(b.depuis) || 0), col = chef || voir ? 'data' : 'pub';
     const pat = estPatron(u);
     // Lignes privées : les notes, la gestion leader, le budget personnel, et les dépenses pour qui n'est pas patron. Seul leur auteur les reçoit.
-    const prive = "path LIKE 'notes/%' OR path LIKE 'perso/%' OR path LIKE 'bud/%'" + (chef || voir || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
+    const prive = "path LIKE 'notes/%' OR path LIKE 'perso/%' OR path LIKE 'bud/%'" + (chef || voir ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='z')") + (chef || voir || bout !== 'tbk' ? '' : " OR (path LIKE 'ops/%' AND data->>'k'='d' AND data->>'em' IS NULL AND data->>'i' IS NULL) OR (path LIKE 'ops/%' AND data->>'k'='c' AND data->>'ty'='vers')");
     // Un vendeur ne reçoit des ventes des autres que les quantités, pour le stock. Les ventes à crédit restent entières : tous encaissent les dettes.
     const lu = u.role === 'patron' || voir || bout !== 'tbk' ? col : `CASE WHEN path LIKE 'ops/%' AND pub->>'k'='v' AND pub->>'m'<>'cre' AND par<>${Number(u.id)} THEN json_object('k','v','t',pub->>'t','l',(SELECT json_group_array(json_object('p',value->>'p','q',value->>'q','pv',0)) FROM json_each(pub,'$.l'))) ELSE pub END`;
     const [mx, rs, nl] = await env.DB.batch([

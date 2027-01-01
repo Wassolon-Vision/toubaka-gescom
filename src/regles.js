@@ -198,7 +198,15 @@ const OPS = {
     return o;
   },
   a: d => { exige(idOk(d.ref), 'Annulation incorrecte'); return { ref: d.ref }; },
-  // Décision du LEADER-TBK Group sur une dépense ou un versement d'un vendeur
+  // Un vendeur demande de modifier son opération « ref » : o est la nouvelle version. Rien ne change avant l'accord du LEADER-TBK Group.
+  z: d => {
+    exige(idOk(d.ref) && ['v', 'm', 'r', 'd', 'e', 'c'].includes(d.o?.k), 'Modification impossible : demande incorrecte');
+    const o = { k: d.o.k, ...OPS[d.o.k](d.o) }, t = nb(d.o.t);
+    delete o.pa; if (o.l) for (const l of o.l) delete l.pa; // le prix d'achat reste celui du serveur
+    if (t > 0) o.t = t;
+    return { ref: d.ref, o };
+  },
+  // Décision du LEADER-TBK Group sur une dépense, un versement ou une modification demandés par un vendeur
   j: d => { exige(idOk(d.ref), 'Décision incorrecte'); return { ref: d.ref, ok: d.ok === true }; },
 };
 function salaire(d, o) {
@@ -231,8 +239,12 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
       exige(!pris[d.rp] || pris[d.rp] === id, 'Modification impossible : cette opération est déjà annulée ou modifiée');
       exige(rt > 0 && rt < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
       exige(chef || (dev && (av.k === 'v' || (av.k === 'm' && av.ty !== 'appro')))
-        || (plus('ann') && av.k === 'v' && av.u === user.id && jour(av.t) === jour(rt) && maintenant - rt < 1728e5), 'Réservé au LEADER-TBK Group'); // un vendeur : sa vente, le jour même
+, 'Modification impossible : le LEADER-TBK Group doit la valider');
       exige(av.t >= cloture(reglages), 'Exercice clôturé : cette opération ne peut plus changer');
+    } else if (d.k === 'z') {
+      const de = vises['ops/' + d.ref];
+      exige(!patron && de && de.u === user.id && !de.us && !de.em && ['k', 'ty', 'p', 'w'].every(x => de[x] === d.o?.[x]) && (de.k === 'v' || de.k === 'm' || de.i === d.o.i) && (de.k !== 'c' || de.ty === 'vers'), 'Modification impossible : ce n’est pas votre opération');
+      exige(de.t >= cloture(reglages), 'Exercice clôturé : cette opération ne peut plus changer');
     } else if (!chef && !permisDev && !permisPlus) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (dep && d.k === 'd' && !d.em && !d.i) // dépense du commerce : son auteur la voit, pas les autres vendeurs
       || (dep && d.k === 'c' && d.ty === 'vers') // argent remis au LEADER-TBK Group
@@ -243,7 +255,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     const clos = cloture(reglages);
     exige(!(clos && (d.k === 'a' || (d.k === 'j' && d.ok === true)) && anciens['ops/' + d.ref]?.t < clos), 'Exercice clôturé : cette opération ne peut plus changer');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
-    if (av) { o.u = av.u; o.un = av.un; o.rp = d.rp; o.rt = rt; o.ru = user.id; o.rn = user.nom; if (dep) o.t = av.t; } // elle garde son auteur et sa date
+    if (av) { o.u = av.u; o.un = av.un; o.rp = d.rp; o.rt = rt; o.ru = user.id; o.rn = user.nom; if (idOk(d.dm)) o.dm = d.dm; if (chef && av.vp && d.vp) o.vp = 1; if (dep) o.t = av.t; } // elle garde son auteur et sa date
     if (o.t < clos) { o.t = clos; o.tr = t; } // arrivée après la clôture (appareil sans internet) : comptée au début du nouvel exercice
     // Hors LEADER-TBK Group, chacun a sa propre caisse (cv) : ses dépenses et ses versements en espèces attendent une décision.
     if (av ? av.cv : !chef && dep) { o.cv = 1; if (o.k === 'd' || o.k === 'c') o.cp = 'esp'; }
@@ -286,7 +298,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
 }
 function vueVendeur(o) {
   if (o.k === 'v') return { ...o, l: o.l.map(({ pa, ...l }) => l) };
-  if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q, ...(o.iv ? { iv: o.iv, c: o.c, th: o.th, un: o.un } : {}) };
+  if (o.k === 'm') return { k: 'm', t: o.t, p: o.p, ty: o.ty, q: o.q, ...(o.iv ? { iv: o.iv, c: o.c, th: o.th, un: o.un } : {}), ...(o.cv ? { cv: 1, u: o.u, un: o.un, note: o.note } : {}), ...(o.rp ? { rp: o.rp, rt: o.rt, rn: o.rn, dm: o.dm } : {}) };
   if (o.k === 'a' || o.k === 'j') return o;
   if ((o.k === 'r' || o.k === 'o' || o.k === 'e') && o.w === 'k') return o;
   return null;
