@@ -146,3 +146,5 @@ body.sur-accueil #bq{display:none}
 body.lv :is(#main,#dlg) button[data-a]:not(.it,[data-a=recu],[data-a=imp],[data-a=imp4],[data-a=impO],[data-a=impD],[data-a=impP],[data-a=impB],[data-a=impB4],[data-a=img],[data-a=piece],[data-a=anop],[data-a=ancr],[data-a=tier],[data-a=fiche],[data-a=sem],[data-a=emp],[data-a=fin],[data-a=affil],[data-a=cvend],[data-a=ivA],[data-a=ferme],[data-a=gauche],[data-a=lv],[data-a=bout],[data-a=exR],[data-a=deux]),body.lv :is(#main,#dlg) :is([data-v=vendre],[data-v=decais],[data-v=st-appro],[data-v=st-perte],[data-v=st-inv],[data-v=st-cmp],[data-v=fi-lead]){display:none}
 
 .bgr{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr) 44px;gap:8px;align-items:center}.bgr input{min-width:0}
+
+.mdf,.mdd{display:block;width:fit-content;margin:6px 0 0 auto;font-size:14px;font-weight:600}.mdf{padding:3px 10px;border:1px solid var(--line);border-radius:10px;color:var(--tb);background:var(--card)}.mdd{color:var(--to)}.doc .mdd{margin:0 0 0 auto;font-size:11px;color:#000}

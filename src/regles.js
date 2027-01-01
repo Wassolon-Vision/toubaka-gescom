@@ -212,7 +212,7 @@ function tiers(d, o) {
 }
 
 // Renvoie { data, pub }. "ancien" = document déjà en base, "couts" = prix d'achat connus du serveur.
-export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, reglages = {}, dep = false, maintenant = Date.now() } = {}) {
+export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, reglages = {}, dep = false, vises = {}, pris = {}, maintenant = Date.now() } = {}) {
   const [c, id, reste] = String(path).split('/');
   exige(idOk(id) && reste === undefined && d && typeof d === 'object', 'Enregistrement incorrect');
   // Le développeur gère l'application, mais ne voit ni n'écrit les prix d'achat et l'argent du commerce.
@@ -224,7 +224,16 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     const permisDev = dev && ((d.k === 'a' && vise?.k === 'v') || (vise?.k === 'm' && ['init', 'inv', 'perte'].includes(vise.ty)));
     const permisPlus = d.k === 'm' ? (d.ty === 'appro' && plus('ent')) || (d.ty === 'init' && d.q > 0 && plus('ent') && plus('prod')) || ((d.ty === 'inv' || (d.ty === 'perte' && d.q < 0)) && plus('inv'))
       : d.k === 'a' && plus('ann') && vise?.k === 'v' && (vise.u ?? user.id) === user.id && jour(vise.t) === jour(nb(d.t) || 0) && maintenant - d.t < 1728e5; // sa vente, le jour même (2 jours pour envoyer sans internet)
-    if (!chef && !permisDev && !permisPlus) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
+    // Modification : la nouvelle version (rp = numéro de l'ancienne, rt = heure) remplace l'ancienne, qui reste en base.
+    const av = d.rp ? vises['ops/' + d.rp] : null, rt = nb(d.rt);
+    if (d.rp) {
+      exige(av && d.rp !== id && av.k === d.k && !av.us && d.k !== 'a' && d.k !== 'j' && ['ty', 'p', 'w', 'em'].every(x => av[x] === d[x]), 'Modification impossible : cette opération est introuvable');
+      exige(!pris[d.rp] || pris[d.rp] === id, 'Modification impossible : cette opération est déjà annulée ou modifiée');
+      exige(rt > 0 && rt < maintenant + 864e5, 'Date incorrecte : vérifiez l’heure du téléphone');
+      exige(chef || (dev && (av.k === 'v' || (av.k === 'm' && av.ty !== 'appro')))
+        || (plus('ann') && av.k === 'v' && av.u === user.id && jour(av.t) === jour(rt) && maintenant - rt < 1728e5), 'Réservé au LEADER-TBK Group'); // un vendeur : sa vente, le jour même
+      exige(av.t >= cloture(reglages), 'Exercice clôturé : cette opération ne peut plus changer');
+    } else if (!chef && !permisDev && !permisPlus) exige(d.k === 'v' || (d.k === 'r' && d.w === 'k' && d.mt > 0)
       || (dep && d.k === 'd' && !d.em && !d.i) // dépense du commerce : son auteur la voit, pas les autres vendeurs
       || (dep && d.k === 'c' && d.ty === 'vers') // argent remis au LEADER-TBK Group
       || (d.k === 'e' && d.w === 'k' && (d.us ? d.mt < 0 : d.mt > 0 && d.cp !== 'hors')), 'Réservé au LEADER-TBK Group');
@@ -234,18 +243,19 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     const clos = cloture(reglages);
     exige(!(clos && (d.k === 'a' || (d.k === 'j' && d.ok === true)) && anciens['ops/' + d.ref]?.t < clos), 'Exercice clôturé : cette opération ne peut plus changer');
     const o = { k: d.k, t, ...OPS[d.k](d), u: user.id, un: user.nom };
-    if (t < clos) { o.t = clos; o.tr = t; } // arrivée après la clôture (appareil sans internet) : comptée au début du nouvel exercice
+    if (av) { o.u = av.u; o.un = av.un; o.rp = d.rp; o.rt = rt; o.ru = user.id; o.rn = user.nom; if (dep) o.t = av.t; } // elle garde son auteur et sa date
+    if (o.t < clos) { o.t = clos; o.tr = t; } // arrivée après la clôture (appareil sans internet) : comptée au début du nouvel exercice
     // Hors LEADER-TBK Group, chacun a sa propre caisse (cv) : ses dépenses et ses versements en espèces attendent une décision.
-    if (!chef && dep) { o.cv = 1; if (o.k === 'd' || o.k === 'c') o.cp = 'esp'; }
-    if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(couts[l.p]) || 0;
-    if (!chef && o.k === 'm') { delete o.pa; if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
+    if (av ? av.cv : !chef && dep) { o.cv = 1; if (o.k === 'd' || o.k === 'c') o.cp = 'esp'; }
+    if (!chef && o.k === 'v') for (const l of o.l) l.pa = Number(av?.l.find(x => x.p === l.p)?.pa ?? couts[l.p]) || 0;
+    if (!chef && o.k === 'm') { delete o.pa; if (av) { if (av.pa !== undefined) o.pa = av.pa; } else if (o.ty !== 'init') o.pa = Number(couts[o.p]) || 0; }
     if (!chef && o.ty === 'appro') { o.pay = 'hors'; o.av = 0; delete o.i; o.vp = 1; } // le LEADER-TBK Group complète le prix d'achat
     // La marchandise est déjà partie : une vente hors droits est gardée, mais signalée au LEADER-TBK Group.
     if (o.k === 'v') {
       const hd = [];
       if (interdit('cre') && o.m === 'cre') hd.push('cre');
       const juste = (l, x) => !x || (l.ct ? l.nc === x.nc && Math.abs(l.pv * l.nc - (x.pc || x.nc * x.pv)) < 0.01 : l.pv === x.pv) || !l.ct && (x.pg > 0 && l.pv === x.pg && l.q >= (x.qg || 0));
-      if (interdit('prix') && !o.l.every(l => juste(l, prix[l.p]))) hd.push('prix');
+      if (interdit('prix') && !o.l.every(l => juste(l, prix[l.p]) || av?.l.some(x => x.p === l.p && x.pv === l.pv))) hd.push('prix');
       if (hd.length) o.hd = hd;
     }
     return { data: o, pub: vueVendeur(o) };

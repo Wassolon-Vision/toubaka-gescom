@@ -275,18 +275,30 @@ const R = {
     if (raz && b.raz === undefined) throw new Erreur(409, 'Mettez l’application à jour.');
     if (Number(b.raz || 0) !== raz) return json({ vider: raz, moi: moi5(u) });
     if (envoi.length) {
-      let anciens = {}, couts = {}, prix = {}, reglages = {};
+      let anciens = {}, couts = {}, prix = {}, reglages = {}, base = [];
       { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
-        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j') lire.add('ops/' + d.ref); if (chef && !u.dev) continue; if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
+        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j') lire.add('ops/' + d.ref); if (d?.rp) lire.add('ops/' + d.rp); if (chef && !u.dev) continue; if (p.startsWith('clients/') || p.startsWith('produits/')) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare(`SELECT path,data FROM ${T} WHERE path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...lire])).all();
         for (const [p, d] of envoi) if (p.startsWith('ops/')) anciens[p] = d;
-        for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
+        for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; base.push(r.path); if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }
       }
-      const docs = [], ops = [];
+      // Modifications : ce qui est déjà annulé ou remplacé ne peut pas l'être une deuxième fois.
+      const docs = [], ops = [], vises = {}, pris = {}, rps = envoi.map(x => x[1]?.rp).filter(x => typeof x === 'string');
+      if (rps.length) {
+        const { results } = await env.DB.prepare(`SELECT data->>'ref' ref,data->>'rp' rp FROM ${T} WHERE path LIKE 'ops/%' AND data->>'k'='a' AND data->>'ref' IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(rps)).all();
+        for (const r of results) if (!pris[r.ref] || r.rp) pris[r.ref] = r.rp || 'annulée';
+        for (const r of base) vises[r] = anciens[r];
+      }
       for (const [path, d] of envoi) try {
-        const { data, pub } = preparer(path, d, { ...qui, droits: sesDroits(u) }, { anciens, couts, prix, reglages, dep: bout === 'tbk' });
-        (path.startsWith('ops/') ? ops : docs).push({ path, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) });
+        const { data, pub } = preparer(path, d, { ...qui, droits: sesDroits(u) }, { anciens, couts, prix, reglages, dep: bout === 'tbk', vises, pris });
+        if (!path.startsWith('ops/')) { docs.push({ path, par: u.id, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) }); continue; }
+        ops.push({ path, par: data.u, data: JSON.stringify(data), pub: pub && JSON.stringify(pub) }); vises[path] ??= data;
+        if (data.k === 'a') pris[data.ref] ??= 'annulée';
+        if (data.rp) { // l'ancienne version est annulée en même temps : les anciennes applications comptent juste aussi
+          const id = path.slice(4), a = JSON.stringify({ k: 'a', t: data.rt, ref: data.rp, rp: id, u: u.id, un: u.nom });
+          pris[data.rp] = id; ops.push({ path: path + 'm', par: u.id, data: a, pub: a });
+        }
       } catch (e) { if (!(e instanceof Refus)) throw e; refus[path] = e.message; }
       const notes = docs.filter(d => /^(notes|perso|bud)\//.test(d.path)).map(d => d.path);
       if (notes.length) { // personne n'écrit dans le bloc-notes ni dans l'argent personnel d'un autre
@@ -294,7 +306,7 @@ const R = {
         for (const { path } of results) { refus[path] = 'Cette ligne appartient à une autre personne.'; docs.splice(docs.findIndex(d => d.path === path), 1); }
       }
       // Une opération enregistrée n'est jamais modifiée (DO NOTHING) ; un document est remplacé et reçoit un nouveau n.
-      const ins = (mot, fin, l) => env.DB.prepare(`INSERT ${mot} INTO ${T}(path,data,pub,par,recu) SELECT value->>'path',value->>'data',value->>'pub',?,? FROM json_each(?) WHERE true ${fin}`).bind(u.id, Date.now(), JSON.stringify(l));
+      const ins = (mot, fin, l) => env.DB.prepare(`INSERT ${mot} INTO ${T}(path,data,pub,par,recu) SELECT value->>'path',value->>'data',value->>'pub',value->>'par',? FROM json_each(?) WHERE true ${fin}`).bind(Date.now(), JSON.stringify(l));
       const lot = [];
       if (docs.length) lot.push(ins('OR REPLACE', '', docs));
       if (ops.length) lot.push(ins('', 'ON CONFLICT(path) DO NOTHING', ops));

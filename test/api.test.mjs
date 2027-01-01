@@ -296,6 +296,7 @@ test('droits par vendeur', async () => {
   const v = (i, q) => ({ ['ops/' + i]: { k: 'v', t: q, l: [{ p: 'dr', nm: 'D', q: 1, pv: 9500 }], m: 'esp' } });
   await regle(['ann']); r = await S(F, { ...v('vj', t), ...v('vh', hier), 'ops/aj': { k: 'a', t, ref: 'vj' }, 'ops/ah': { k: 'a', t, ref: 'vh' }, 'ops/aa': { k: 'a', t, ref: 'dra' }, 'ops/dra': { k: 'v', t, l: [{ p: 'dr', nm: 'D', q: 1, pv: 1 }], m: 'esp' }, 'ops/ae': { k: 'a', t, ref: 'e3' } });
   assert.deepEqual(Object.keys(r.refus).sort(), ['ops/aa', 'ops/ae', 'ops/ah']);
+  r = await S(F, { ...v('vm', t), 'ops/vm2': { ...v('q', t)['ops/q'], rp: 'vm', rt: t }, ...v('vn', hier), 'ops/vn2': { ...v('q', hier)['ops/q'], rp: 'vn', rt: t }, 'ops/vo2': { ...v('q', t)['ops/q'], rp: 'mw4', rt: t } }); assert.deepEqual(Object.keys(r.refus).sort(), ['ops/vn2', 'ops/vo2']);
   await regle(['ent', 'prod', 'ann', 'inv']); assert.equal(Object.keys((await S(F, { 'reglages/boutique': { nom: 'Z' }, 'fourn/zz': { nom: 'Z' }, 'ops/r': { k: 'c', t, ty: 'retrait', mt: 5 } })).refus).length, 3);
   assert.equal((await req('equipe', undefined, F)).s, 403);
   await S(A, { 'reglages/boutique': { nom: 'B' }, 'produits/dr': { ...pr, arch: true } }); await req('equipe', { action: 'actif', id: x.id, actif: false }, A);
@@ -422,4 +423,29 @@ test('inventaire : écart vérifié, prix d’achat caché au développeur, refu
   assert.deepEqual([r.objets['ops/ivb'].iv, r.objets['ops/ivb'].c, r.objets['ops/ivb'].th], ['inv001', 8, 10]);
   assert.equal((await S(A, {})).objets['ops/ivb'].pa, 7411);
   assert.ok((await S(F, { 'ops/ivf': m(-1, 7, 8) })).refus['ops/ivf']);
+});
+test('modifier une opération : une seule fois, auteur et date gardés', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), D = await con('devel2', '7'), F = await con('nene', '7');
+  const S = async (ck, envoi, b = 'tbk') => { let r = (await req('sync', { v: 6, depuis: 0, raz: 0, b, envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 6, depuis: 0, raz: r.vider, b, envoi }, ck)).j; return r; };
+  const V = q => ({ k: 'v', t, m: 'esp', n: 'M1', l: [{ p: 'pmo', nm: 'M', q, pv: 100 }] });
+  await S(A, { 'produits/pmo': { nom: 'Mod', pa: 60, pv: 100 } });
+  const r0 = await S(F, { 'ops/mv1': V(5) }), un = r0.objets['ops/mv1'].u;
+  let r = await S(F, { 'ops/mvx': { ...V(3), rp: 'mv1', rt: t + 5 } }); assert.match(r.refus['ops/mvx'], /Réservé/); // sans l'accès
+  await S(A, { 'produits/pmo': { nom: 'Mod', pa: 75, pv: 100 } });
+  r = await S(A, { 'ops/mv2': { ...V(3), t: t - 9, rp: 'mv1', rt: t + 5 } });
+  assert.deepEqual(r.refus, {}); const n = r.objets['ops/mv2'];
+  assert.equal(n.u, un); assert.equal(n.t, t); assert.equal(n.cv, 1); assert.equal(n.rp, 'mv1'); assert.notEqual(n.ru, un); assert.equal(r.objets['ops/mv1'].l[0].q, 5);
+  assert.equal(r.objets['ops/mv2m'].ref, 'mv1'); assert.equal(r.objets['ops/mv2m'].rp, 'mv2');
+  assert.deepEqual((await S(A, { 'ops/mv2': { ...V(3), rp: 'mv1', rt: t + 5 } })).refus, {}, 'renvoi sans erreur');
+  r = await S(A, { 'ops/mv3': { ...V(1), rp: 'mv1', rt: t + 6 }, 'ops/mv4': { ...V(1), rp: 'rien', rt: t }, 'ops/mv5': { k: 'd', t, cat: 'X', mt: 5, rp: 'mv2', rt: t }, 'ops/mv6': { k: 'a', t, ref: 'mv2' }, 'ops/mv8': { k: 'a', t, ref: 'mv2', rp: 'zz' } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['ops/mv3', 'ops/mv4', 'ops/mv5', 'ops/mv8']);
+  assert.match((await S(A, { 'ops/mv7': { ...V(1), rp: 'mv2', rt: t + 9 } })).refus['ops/mv7'], /déjà annulée/);
+  // Le développeur modifie une vente sans changer son prix d'achat ; il ne touche pas à l'argent.
+  await S(A, { 'ops/mw1': { ...V(2), l: [{ ...V(2).l[0], pa: 55 }] }, 'ops/md1': { k: 'd', t, cat: 'X', mt: 50 } });
+  r = await S(D, { 'ops/mw2': { ...V(4), rp: 'mw1', rt: t }, 'ops/md2': { k: 'd', t, cat: 'X', mt: 9, rp: 'md1', rt: t } });
+  assert.deepEqual(Object.keys(r.refus), ['ops/md2']); r = await S(A, {}); assert.equal(r.objets['ops/mw2'].l[0].pa, 55); assert.equal(r.objets['ops/mw2'].cv, undefined);
+  // Deux modifications à la suite, envoyées ensemble ; la dépense d'un vendeur modifiée par le leader lui reste visible.
+  r = await S(A, { 'ops/mw3': { ...V(6), rp: 'mw2', rt: t + 1 }, 'ops/mw4': { ...V(7), rp: 'mw3', rt: t + 2 }, 'ops/mw5': { ...V(8), rp: 'mw3', rt: t + 3 } }); assert.deepEqual(Object.keys(r.refus), ['ops/mw5']);
+  await S(F, { 'ops/mf1': { k: 'd', t, cat: 'X', mt: 70 } }); r = await S(A, { 'ops/mf2': { k: 'd', t, cat: 'X', mt: 71, cp: 'mm', rp: 'mf1', rt: t } });
+  const f = (await S(F, {})).objets['ops/mf2']; assert.equal(f.mt, 71); assert.equal(f.cp, 'esp'); assert.ok(!(await S(D, {})).objets['ops/mf2']);
 });
