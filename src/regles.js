@@ -13,7 +13,7 @@ export const droits = l => (Array.isArray(l) ? [...DROITS, ...PLUS].filter(x => 
 const jour = t => new Date(t).toISOString().slice(0, 10);
 const FONCTIONS = ['mm', 'av', 'aff', 'emp'], MOIS = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DOCS = {
-  // Ligne ajoutée à la liste des dépenses pendant une saisie. Commune à tous.
+  // Ligne ajoutée par le LEADER-TBK Group à la liste des dépenses pendant une saisie. Les vendeurs la voient.
   cat: d => { const o = { nom: txt(d.nom, 40).trim() }; exige(o.nom, 'Ligne de dépense incomplète'); return o; },
   produits: d => {
     const o = { nom: txt(d.nom, 80).trim(), pa: nb(d.pa ?? 0), pv: nb(d.pv), un: txt(d.un, 20) || 'pièce', al: nb(d.al ?? 0), cat: txt(d.cat, 60) };
@@ -280,7 +280,7 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
     return { data: o, pub: vueVendeur(o) };
   }
   exige(Object.hasOwn(DOCS, c) && (c !== 'reglages' || id === 'boutique'), 'Enregistrement inconnu');
-  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')) || (c === 'produits' && plus('prod')) || (c === 'cat' && (dev || (dep && !interdit('dep')))), 'Réservé au LEADER-TBK Group');
+  if (!chef) exige(c === 'clients' || c === 'notes' || (dev && (c === 'produits' || c === 'reglages')) || (c === 'produits' && plus('prod')) || (c === 'cat' && dev), 'Réservé au LEADER-TBK Group');
   exige((c !== 'perso' && c !== 'bud') || (chef && dep), 'Réservé au LEADER-TBK Group');
   const ancien = anciens[path];
   const o = DOCS[c](d);
@@ -291,7 +291,6 @@ export function preparer(path, d, user, { anciens = {}, couts = {}, prix = {}, r
   }
   if (!chef && c === 'produits') o.pa = Number(ancien?.pa) || 0;
   if (d.arch === true) o.arch = true;
-  if (!patron && c === 'cat') { delete o.arch; if (ancien) { o.nom = ancien.nom; if (ancien.arch) o.arch = true; } } // un vendeur ajoute, sans renommer ni retirer
   if (!patron && c === 'produits') { delete o.arch; if (ancien?.arch) o.arch = true; } // un vendeur ne retire pas un produit
   if (!patron && c === 'clients') { // un vendeur ne touche ni au plafond de crédit, ni au parrain, ni à l'archivage
     o.pl = (ancien ? ancien.pl : reglages.pl) || 0; delete o.arch; delete o.par;

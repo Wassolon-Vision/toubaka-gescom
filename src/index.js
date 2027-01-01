@@ -278,7 +278,7 @@ const R = {
       let anciens = {}, couts = {}, prix = {}, reglages = {}, base = [];
       { // le vendeur et le développeur n'envoient pas les prix d'achat : le serveur les ajoute
         const lire = new Set(['reglages/boutique']);
-        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j' || d?.k === 'z') lire.add('ops/' + d.ref); if (d?.rp) lire.add('ops/' + d.rp); if (chef && !u.dev) continue; if (/^(clients|produits|cat)\//.test(p)) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
+        for (const [p, d] of envoi) { if (d?.k === 'a' || d?.k === 'j' || d?.k === 'z') lire.add('ops/' + d.ref); if (d?.rp) lire.add('ops/' + d.rp); if (chef && !u.dev) continue; if (/^(clients|produits)\//.test(p)) lire.add(p); else if (d?.k === 'm') lire.add('produits/' + d.p); else if (Array.isArray(d?.l)) for (const l of d.l) lire.add('produits/' + l?.p); }
         const { results } = await env.DB.prepare(`SELECT path,data FROM ${T} WHERE path IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...lire])).all();
         for (const [p, d] of envoi) if (p.startsWith('ops/')) anciens[p] = d;
         for (const r of results) { const d = JSON.parse(r.data); anciens[r.path] = d; base.push(r.path); if (r.path === 'reglages/boutique') reglages = d; else if (r.path.startsWith('produits/')) { couts[r.path.slice(9)] = d.pa; prix[r.path.slice(9)] = d; } }

@@ -43,9 +43,9 @@ const PLUS={ent:['Entrées de stock','Il note la marchandise reçue. Vous compl�
 const VOIR={voir:['Voir toute la gestion','Prix d’achat, bénéfices, bilan, caisses, dépenses, salaires et finances. Lecture seule. La GESTION LEADER reste cachée.']};
 const entre=()=>chef()||(!patron()&&peut('ent')),annule=v=>patron()||(peut('ann')&&v.u===S.moi.id&&day(v.t)===day(Date.now())),PAGE={'st-prod':()=>1,'st-appro':entre,'st-inv':()=>peut('inv'),'st-ivh':()=>peut('inv'),'st-perte':()=>peut('inv')};
 const on=f=>!S.r.cache?.includes(f),peut=d=>patron()||(S.moi.dr?S.moi.dr.includes(d):!PLUS[d]&&!S.r.non?.includes(d)),potOk=()=>on('av')&&peut('av'),aff=()=>chef()&&on('aff');
-// Liste des dépenses : celle des réglages, puis les lignes ajoutées par chacun, et « Autre » à la fin.
+// Liste des dépenses : celle des réglages, puis les lignes ajoutées par le LEADER-TBK Group pendant une dépense, et « Autre » à la fin.
 const cats=()=>{const L=[],vu=new Set(['autre']);for(const c of[...(S.r.cats?.length?S.r.cats:CAT),...Object.values(S.ca||{}).filter(x=>!x.arch).map(x=>x.nom)])if(!vu.has(net(c))){vu.add(net(c));L.push(c)}return[...L,'Autre']};
-const optCat=(L,v)=>L.map(c=>`<option value="${esc(c)}" ${c===v?'selected':''}>${esc(c)}${c==='Autre'?' (à préciser)':''}</option>`).join('')+'<option value="+">Ajouter une ligne…</option>';
+const optCat=(L,v)=>L.map(c=>`<option value="${esc(c)}" ${c===v?'selected':''}>${esc(c)}${c==='Autre'?' (à préciser)':''}</option>`).join('')+(chef()?'<option value="+">Ajouter une ligne…</option>':'');
 const neufCat=id=>`<label id="${id}-l" hidden>Nom de la nouvelle ligne<input id="${id}-n" maxlength="40" autocomplete="off" placeholder="Exemple : Salarié"></label>`;
 // Ligne choisie ou ajoutée. undefined : le nom manque.
 function prendCat(id){const v=$(id).value;if(v!=='+')return v;const n=$(id+'-n').value.trim().replace(/\s+/g,' ');if(!n){dire('Écrivez le nom de la nouvelle ligne.');$(id+'-n').focus();return}
@@ -137,6 +137,7 @@ async function synchro(){voirEtat();if(!S.moi)return;if(enCours){encore=true;ret
       // Refus à cause d'un exercice clôturé : on oublie la demande, et les bons réglages sont relus.
       let fx='';for(const p in r.refus)if(p.startsWith('ops/')&&/^(Exercice clôturé|Modification impossible)/.test(r.refus[p])){delete S.o[p.slice(4)];delete S.refus[p];fx=r.refus[p]}
       if(S.r.exm&&r.refus['reglages/boutique']){fx=r.refus['reglages/boutique'];delete S.refus['reglages/boutique'];delete S.r.exm;S.n=0;encore=true}
+      for(const p in r.refus)if(p.startsWith('cat/')){delete S.ca[p.slice(4)];delete S.refus[p]} // ligne ajoutée par un vendeur avant cette règle
       if(fx)dire(fx+'.');
       if(L.length||lot.length||change){garder();calc();fill()}
       suite=r.encore||encore||Object.keys(S.dirty).length>0;voirEtat()}
