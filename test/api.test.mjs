@@ -449,6 +449,16 @@ test('modifier une opération : une seule fois, auteur et date gardés', async (
   await S(F, { 'ops/mf1': { k: 'd', t, cat: 'X', mt: 70 } }); r = await S(A, { 'ops/mf2': { k: 'd', t, cat: 'X', mt: 71, cp: 'mm', rp: 'mf1', rt: t } });
   const f = (await S(F, {})).objets['ops/mf2']; assert.equal(f.mt, 71); assert.equal(f.cp, 'esp'); assert.ok(!(await S(D, {})).objets['ops/mf2']);
 });
+test('lignes de dépenses : ajoutées par tous, corrigées par le LEADER-TBK Group', async () => {
+  const con = async (l, k) => (await req('connexion', { login: l, cle: cle(k) })).ck, A = await con('client', '8'), F = await con('nene', '7');
+  const S = async (ck, envoi, v = 7) => { let r = (await req('sync', { v, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  let r = await S(F, { 'cat/cs1': { nom: ' Salarié ', arch: true }, 'cat/cs2': { nom: ' ' } });
+  assert.deepEqual(Object.keys(r.refus), ['cat/cs2']); assert.deepEqual(r.objets['cat/cs1'], { nom: 'Salarié' });
+  assert.equal((await S(A, {}, 6)).objets['cat/cs1'], undefined, 'pas pour une ancienne version');
+  r = await S(F, { 'cat/cs1': { nom: 'Autre nom' } }); assert.deepEqual(r.refus, {}); assert.equal(r.objets['cat/cs1'].nom, 'Salarié');
+  r = await S(A, { 'cat/cs1': { nom: 'Salarié', arch: true } }); assert.equal(r.objets['cat/cs1'].arch, true);
+  assert.equal((await S(F, { 'cat/cs1': { nom: 'Salarié' } })).objets['cat/cs1'].arch, true);
+});
 test('prêt : pourcentage calculé, prêt augmenté', async () => {
   const ck = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
   const S = async envoi => { let r = (await req('sync', { v: 6, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 6, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
