@@ -70,8 +70,15 @@ const DOCS = {
   },
   /* Budget et épargne du leader : argent personnel, privé comme la gestion leader.
      mois = budget d'un mois : mt total, ep épargne prévue, l lignes { i numéro, n nom, m prévu }.
-     dep = dépense notée sur la ligne i ('' = autre), ep = argent mis de côté (hb : épargné avant, hors budget), ret = retrait de l'épargne. */
+     dep = dépense notée sur la ligne i ('' = autre), rec = argent reçu sur une ligne du budget de l'année, ep = argent mis de côté (hb : épargné avant, hors budget), ret = retrait de l'épargne. */
   bud: d => {
+    if (d.ty === 'an') { // budget d'une année : argent prévu sur chaque ligne, ep = objectif d'épargne
+      const o = { ty: 'an', an: d.an, ep: nb(d.ep ?? 0), l: [] };
+      exige(/^20\d\d$/.test(o.an) && o.ep >= 0 && Array.isArray(d.l) && d.l.length > 0 && d.l.length <= 60, 'Budget incorrect');
+      for (const x of d.l) { const y = { i: x?.i, n: txt(x?.n, 60).trim(), m: nb(x?.m) }; exige(idOk(y.i) && y.n && y.m > 0, 'Ligne du budget incorrecte'); o.l.push(y); }
+      exige(new Set(o.l.map(x => x.i)).size === o.l.length && o.ep <= o.l.reduce((s, x) => s + x.m, 0), 'Budget incorrect');
+      return o;
+    }
     if (d.ty === 'mois') {
       const o = { ty: 'mois', mo: d.mo, mt: nb(d.mt), ep: nb(d.ep ?? 0), l: [] };
       exige(MOIS.test(o.mo) && o.mt > 0 && o.ep >= 0 && Array.isArray(d.l) && d.l.length <= 60, 'Budget incorrect');
@@ -80,10 +87,11 @@ const DOCS = {
       return o;
     }
     const o = { ty: d.ty, mt: nb(d.mt), d: d.d, mf: txt(d.mf, 80).trim(), t: nb(d.t) };
-    exige(['dep', 'ep', 'ret'].includes(o.ty) && o.t > 0 && minuit(o.d) > 0, 'Budget : ligne incorrecte');
+    exige(['dep', 'rec', 'ep', 'ret'].includes(o.ty) && o.t > 0 && minuit(o.d) > 0, 'Budget : ligne incorrecte');
     if (d.arch === true) return { ...o, mt: 0, mf: '' };
-    exige(o.mt > 0 && (o.ty !== 'dep' || !d.i || idOk(d.i)), 'Budget : montant incorrect');
-    if (o.ty === 'dep' && d.i) o.i = d.i;
+    exige(o.mt > 0 && (!d.i || idOk(d.i)), 'Budget : montant incorrect');
+    if ((o.ty === 'dep' || o.ty === 'rec') && d.i) o.i = d.i;
+    if (o.ty === 'ep' && d.an === true) o.an = true; // notée depuis le budget de l'année
     if (o.ty === 'ep' && d.hb === true) o.hb = true;
     return o;
   },

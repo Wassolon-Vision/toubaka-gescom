@@ -459,6 +459,14 @@ test('lignes de dépenses : ajoutées par le LEADER-TBK Group seul, vues par tou
   assert.ok((await S(F, { 'cat/cs1': { nom: 'X', arch: true } })).refus['cat/cs1']);
   r = await S(A, { 'cat/cs1': { nom: 'Salarié', arch: true } }); assert.equal(r.objets['cat/cs1'].arch, true);
 });
+test('budget de l’année : lignes, argent reçu, épargne', async () => {
+  const ck = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
+  const S = async envoi => { let r = (await req('sync', { v: 7, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 7, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
+  const A = { ty: 'an', an: '2027', ep: 30, l: [{ i: 'om', n: 'Commission OM', m: 60 }, { i: 'gm', n: 'Machines', m: 36 }] }, R = { ty: 'rec', mt: 5, d: '2027-01-02', i: 'om', mf: '', t };
+  const r = await S({ 'bud/a2027': A, 'bud/ar1': R, 'bud/ae1': { ty: 'ep', mt: 3, d: '2027-01-02', mf: '', t, an: true }, 'bud/ax1': { ...A, an: '27' }, 'bud/ax2': { ...A, ep: 97 }, 'bud/ax3': { ...A, l: [] }, 'bud/ax4': { ...A, l: [{ i: 'om', n: 'X', m: 0 }] }, 'bud/ax5': { ...R, mt: 0 }, 'bud/ax6': { ...A, l: [A.l[0], A.l[0]] } });
+  assert.deepEqual(Object.keys(r.refus).sort(), ['bud/ax1', 'bud/ax2', 'bud/ax3', 'bud/ax4', 'bud/ax5', 'bud/ax6']);
+  assert.deepEqual(r.objets['bud/a2027'], A); assert.deepEqual(r.objets['bud/ar1'], R); assert.equal(r.objets['bud/ae1'].an, true);
+});
 test('prêt : pourcentage calculé, prêt augmenté', async () => {
   const ck = (await req('connexion', { login: 'client', cle: cle('8') })).ck;
   const S = async envoi => { let r = (await req('sync', { v: 6, depuis: 0, raz: 0, b: 'tbk', envoi }, ck)).j; if (r.vider) r = (await req('sync', { v: 6, depuis: 0, raz: r.vider, b: 'tbk', envoi }, ck)).j; return r; };
